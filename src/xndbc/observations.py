@@ -82,8 +82,8 @@ def list_historical_files(data_type: str) -> pd.DataFrame:
 
     Examples
     --------
-    >>> files = list_historical_files("stdmet")       # doctest: +SKIP
-    >>> files[files.station_id == "44013"].year       # doctest: +SKIP
+    >>> files = list_historical_files("stdmet")
+    >>> files[files.station_id == "44013"].year
     """
     folder = f"{download_ndbc_file.NDBC_URL}/data/historical/{data_type}/"
     links = pd.Series(re.findall(r'href="([^"]+)"', download_ndbc_file.download_text(folder)))
@@ -131,8 +131,8 @@ def historical(
 
     Examples
     --------
-    >>> ds = historical("44013", start_time="2020-06", end_time="2020-08")   # doctest: +SKIP
-    >>> ds.WTMP.resample(time="D").mean()                                   # doctest: +SKIP
+    >>> ds = historical("44013", start_time="2020-06", end_time="2020-08")
+    >>> ds.WTMP.resample(time="D").mean()
     """
     if not OBS_TYPES[data_type]["historical"]:
         raise ValueError(f"NDBC has no historical {data_type!r} files. See list_data_types().")
@@ -185,7 +185,7 @@ def realtime(
 
     Examples
     --------
-    >>> realtime("44013").WVHT.plot()   # doctest: +SKIP
+    >>> realtime("44013").WVHT.plot()
     """
     if "realtime_extension" not in OBS_TYPES[data_type]:
         raise ValueError(f"NDBC has no realtime {data_type!r} files. See list_data_types().")

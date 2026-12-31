@@ -162,7 +162,7 @@ def _read_adcp(rows, date_names, data_type) -> pd.DataFrame:
     pandas.DataFrame
         Columns ``time``, ``depth_bin``, ``DEP``, ``DIR`` and ``SPD``.
     """
-    fields = ["DEP", "DIR", "SPD"]
+    fields = list(OBS_TYPES[data_type]["variables"])
     values_per_row = pd.Series(rows).str.split().str.len().max() - len(date_names)
 
     bins = range(1, values_per_row // len(fields) + 1)

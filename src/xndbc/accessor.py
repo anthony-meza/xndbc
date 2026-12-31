@@ -43,8 +43,8 @@ class NDBCAccessor:
 
         Examples
         --------
-        >>> ax = xndbc.stations().ndbc.plot_stations()   # doctest: +SKIP
-        >>> ax.set_title("NDBC stations")                # doctest: +SKIP
+        >>> ax = xndbc.stations().ndbc.plot_stations()
+        >>> ax.set_title("NDBC stations")
         """
         if ax is None:
             ax = plt.axes(projection=ccrs.PlateCarree())

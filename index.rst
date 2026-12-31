@@ -51,7 +51,7 @@ Download 30 years of observations at 11 buoys and fit a trend at each site.
 
 From 1995 to 2024, the fitted trend was **+0.83°C per decade off Boston**
 and **+0.20°C per decade off San Francisco**. Each dot represents one buoy
-record at its current catalog location. Red indicates warming and blue
+record at its current station position. Red indicates warming and blue
 indicates cooling.
 
 Each monthly mean includes at least 20 days of observations. We subtract

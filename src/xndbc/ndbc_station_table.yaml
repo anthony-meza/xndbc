@@ -1,12 +1,8 @@
 # NDBC's two lists of stations, and the fields xndbc takes from each.
 
 # Station table: https://www.ndbc.noaa.gov/data/stations/station_table.txt
-# Its fields, in order. The table separates them with "|".
-table_columns:
-  [station_id, owner, station_type, hull, name, payload, location, timezone, forecast, notes]
-
-# Station table fields kept as text in the dataset from xndbc.stations()
-text_columns: [name, owner, station_type, notes]
+# NDBC's column names, and their names in the dataset from xndbc.stations()
+station_table: {name: name, owner: owner, ttype: station_type, note: notes}
 
 # Station metadata: https://www.ndbc.noaa.gov/metadata/stationmetadata.xml
 # It lists each station's deployments, newest first. xndbc takes these fields

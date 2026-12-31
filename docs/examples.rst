@@ -4,7 +4,7 @@ Examples
 Read these notebooks directly on this website, including their code, tables,
 and plots. Read the Docs executes them against NOAA services during each build
 and publishes the results automatically. Execution timestamps are shown in the
-notebooks; realtime observations reflect the feed available during that build.
+notebooks; realtime observations are the files NDBC had during that build.
 
 Begin with Getting Started, then explore discovery, historical and realtime
 observations, or a specific data type. See :doc:`installation` if you

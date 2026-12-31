@@ -103,11 +103,13 @@ def read_station_table() -> xr.Dataset:
     df = pd.read_csv(
         StringIO(download_ndbc_file.download_text(url)),
         sep="|",
-        skiprows=2,
-        names=FIELDS["table_columns"],
+        skiprows=[1],
         dtype=str,
         keep_default_na=False,
     )
+
+    # The first line names the columns: "# STATION_ID | OWNER | TTYPE | ..."
+    df.columns = df.columns.str.strip("# ").str.lower()
 
     # Station IDs
     df["station_id"] = df["station_id"].str.strip().str.lower()
@@ -122,7 +124,8 @@ def read_station_table() -> xr.Dataset:
     longitude *= position["east_west"].map({"E": 1, "W": -1})
 
     # Names and notes, which can hold HTML tags and entities such as &amp;
-    df = df[FIELDS["text_columns"]].replace(r"<[^>]+>", " ", regex=True)
+    df = df[list(FIELDS["station_table"])].rename(columns=FIELDS["station_table"])
+    df = df.replace(r"<[^>]+>", " ", regex=True)
     df = df.map(lambda text: " ".join(unescape(text).split()))
 
     df["latitude"] = latitude
@@ -158,7 +161,7 @@ def stations(station_ids=None, *, bounds=None) -> xr.Dataset:
 
     Examples
     --------
-    >>> stations(bounds={"north": 43, "south": 42, "west": -71, "east": -70})   # doctest: +SKIP
+    >>> stations(bounds={"north": 43, "south": 42, "west": -71, "east": -70})
     """
     ds = xr.merge([read_station_table(), read_station_metadata()], join="left")
     ds["program"] = ds["program"].fillna("")

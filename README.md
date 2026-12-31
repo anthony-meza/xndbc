@@ -56,8 +56,8 @@ NOAA determines the realtime window.
 Start with [getting started](examples/getting_started.ipynb), then try
 [finding stations](examples/finding_stations.ipynb) or
 [wind speed and direction](examples/wind_speed_direction.ipynb).
-The website guide explains download reports, counting measurements, data types,
-and export. The
+The [API reference](https://xndbc.readthedocs.io/en/latest/docs/api.html) explains
+download reports and data types. The
 [notebook collection](https://xndbc.readthedocs.io/en/latest/docs/examples.html)
 also covers historical comparisons, realtime observations, ADCP currents,
 and wave spectra. Each notebook runs independently.

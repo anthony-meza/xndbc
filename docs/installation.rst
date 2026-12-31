@@ -30,15 +30,3 @@ From the repository root:
 
 The environment includes plotting, notebook execution, SciPy, and Sphinx.
 Run ``pytest -q -m integration`` to explicitly request tests against live NOAA.
-
-Python 3.14 free threading
---------------------------
-
-Standard Python 3.14 is the default. Its optional free-threaded build is tested
-separately through the manually triggered CI workflow. This does not guarantee
-all plotting or NetCDF dependencies support free threading. Check
-``sys._is_gil_enabled()`` after importing dependencies when evaluating it.
-
-The download pool also overlaps blocking network I/O on standard Python. The
-package does not require free threading or claim an unmeasured speedup. See
-`Python's free-threading documentation <https://docs.python.org/3/howto/free-threading-python.html>`_.
