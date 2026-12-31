@@ -17,7 +17,7 @@ import pandas as pd
 import xarray as xr
 import yaml
 
-from . import download_ndbc_file
+from . import download_ndbc_file, settings
 
 FIELDS = yaml.safe_load(Path(__file__).with_name("ndbc_station_table.yaml").read_text())
 
@@ -59,8 +59,8 @@ def read_station_metadata() -> xr.Dataset:
         Dataset by ``station_id`` with ``program``, ``elevation`` and
         ``anemometer_height`` from each station's newest deployment.
     """
-    url = f"{download_ndbc_file.NDBC_URL}/metadata/stationmetadata.xml"
-    root = ElementTree.fromstring(download_ndbc_file.download_text(url))
+    text = download_ndbc_file.download_text(settings.STATION_METADATA_URL)
+    root = ElementTree.fromstring(text)
 
     # A station holds one <history> per deployment, newest first. Copy the
     # newest deployment's fields onto the station.
@@ -98,10 +98,10 @@ def read_station_table() -> xr.Dataset:
         ``owner``, ``station_type`` and ``notes``. Stations without a listed
         position have NaN latitude and longitude.
     """
-    url = f"{download_ndbc_file.NDBC_URL}/data/stations/station_table.txt"
+    text = download_ndbc_file.download_text(settings.STATION_TABLE_URL)
 
     df = pd.read_csv(
-        StringIO(download_ndbc_file.download_text(url)),
+        StringIO(text),
         sep="|",
         skiprows=[1],
         dtype=str,

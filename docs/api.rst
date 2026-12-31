@@ -59,7 +59,7 @@ not describe, such as an impossible date, is not repaired. It is reported as
 failed in ``ds.ndbc.report()``.
 
 Yearly historical files are downloaded once and kept on disk
-(``xndbc.download_ndbc_file.SAVED_FILES_FOLDER``). Delete that folder to
+(``xndbc.settings.SAVED_FILES_FOLDER``). Delete that folder to
 download them again. Realtime files are downloaded on every call.
 
 The historical wave data types ``swr1`` and ``swr2`` store Fourier magnitudes in

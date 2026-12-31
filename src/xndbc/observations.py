@@ -15,7 +15,7 @@ import pandas as pd
 import xarray as xr
 from tqdm.contrib.concurrent import thread_map
 
-from . import download_ndbc_file
+from . import download_ndbc_file, settings
 from .read_ndbc_text import OBS_TYPES, read_observations
 from .station_table import as_station_ids, read_station_table
 
@@ -85,7 +85,7 @@ def list_historical_files(data_type: str) -> pd.DataFrame:
     >>> files = list_historical_files("stdmet")
     >>> files[files.station_id == "44013"].year
     """
-    folder = f"{download_ndbc_file.NDBC_URL}/data/historical/{data_type}/"
+    folder = f"{settings.HISTORICAL_URL}/{data_type}/"
     links = pd.Series(re.findall(r'href="([^"]+)"', download_ndbc_file.download_text(folder)))
 
     df = links.str.extract(HISTORICAL_FILE).dropna()
@@ -191,11 +191,10 @@ def realtime(
         raise ValueError(f"NDBC has no realtime {data_type!r} files. See list_data_types().")
 
     # NDBC keeps one realtime file per station, with the ID in capitals
-    folder = f"{download_ndbc_file.NDBC_URL}/data/realtime2"
     extension = OBS_TYPES[data_type]["realtime_extension"]
 
     files = pd.DataFrame({"station_id": as_station_ids(stations)})
-    files["url"] = folder + "/" + files["station_id"].str.upper() + "." + extension
+    files["url"] = settings.REALTIME_URL + "/" + files["station_id"].str.upper() + "." + extension
 
     files["data_type"] = data_type
     files["category"] = "realtime"

@@ -82,8 +82,8 @@ names = [n.upper() for n in header[0] if n not in DATE_COLUMNS]
 - `__init__.py` is the table of contents. Keep its list of files current.
 - One file per thing a user knows: `station_table.py` (stations),
   `observations.py` (historical and realtime), `read_ndbc_text.py` (one file's
-  text to a dataset, no network), `download_ndbc_file.py` (address and download),
-  `accessor.py` (`ds.ndbc`).
+  text to a dataset, no network), `download_ndbc_file.py` (download),
+  `settings.py` (NDBC's addresses, saved-files folder), `accessor.py` (`ds.ndbc`).
 - A function used from another file has no underscore. A file never calls
   another file's underscore names.
 - Do not keep a file layout out of habit. If a file does two jobs, split it.
