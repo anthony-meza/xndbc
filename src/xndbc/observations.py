@@ -17,7 +17,7 @@ from tqdm.contrib.concurrent import thread_map
 from . import ndbc_files
 from .ndbc_files import read_observations
 from .settings import NDBC
-from .station_list import as_station_ids, read_station_table
+from .stations import as_station_ids, read_station_table
 
 # Errors that mean "this file could not be used": network trouble, a missing
 # file, a damaged download, or text that is not NDBC observations
@@ -57,6 +57,7 @@ def list_data_types() -> xr.Dataset:
     """
     df = pd.DataFrame.from_dict(NDBC["data_types"], orient="index")
     df.index.name = "data_type"
+    df["historical"] = df["historical_letter"].notna()
     df["realtime"] = df["realtime_extension"].notna()
 
     return df[["description", "historical", "realtime"]].to_xarray()
@@ -82,18 +83,22 @@ def list_historical_files(data_type: str) -> pd.DataFrame:
     >>> files[files.station_id == "44013"].year
     """
     folder = f"{NDBC['addresses']['historical']}/{data_type}/"
+    letter = NDBC["data_types"][data_type]["historical_letter"]
 
     # The folder is a web page, with each file name between quotes
     names = pd.Series(ndbc_files.download_text(folder).split('"'))
     df = pd.DataFrame({"file_name": names[names.str.endswith(".txt.gz")]})
 
-    # 44013h2020.txt.gz is station 44013, one letter for the data type, and 2020
+    # Cut each name at the data type's letter: 44013h2020 becomes 44013 and 2020
     name = df["file_name"].str.removesuffix(".txt.gz")
-    df["station_id"] = name.str[:-5].str.lower()
-    df["year"] = name.str[-4:].astype(int)
+    df[["station_id", "year"]] = name.str.rsplit(letter, n=1, expand=True)
+    df["station_id"] = df["station_id"].str.lower()
+
+    # Some years of wave data have a second file, marked b: 41002w2007 and 41002wb2007
+    df["year"] = df["year"].str.removeprefix("b").astype(int)
     df["url"] = folder + df["file_name"]
 
-    return df.drop_duplicates(subset=["station_id", "year"], keep="last")
+    return df
 
 
 def historical(
@@ -134,10 +139,10 @@ def historical(
     >>> ds = historical("44013", start_time="2020-06", end_time="2020-08")
     >>> ds.WTMP.resample(time="D").mean()
     """
-    if not NDBC["data_types"][data_type]["historical"]:
+    if "historical_letter" not in NDBC["data_types"][data_type]:
         raise ValueError(f"NDBC has no historical {data_type!r} files. See list_data_types().")
 
-    # NDBC keeps one historical file per station and year
+    # NDBC keeps historical files by station and year
     first_year = pd.Timestamp(str(start_time)).year
     last_year = pd.Timestamp(str(end_time)).year
 

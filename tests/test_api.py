@@ -11,7 +11,8 @@ import pytest
 import xarray as xr
 
 import xndbc
-from xndbc import ndbc_files, observations, station_list
+from xndbc import ndbc_files, observations
+from xndbc.stations import read_station_metadata, read_station_table
 
 matplotlib.use("Agg")  # draw without opening a window
 
@@ -33,8 +34,8 @@ def sample_text(url):
 def noaa(monkeypatch):
     """Serve sample files, and let a test replace the server with its own function."""
     kept_for_the_session = [
-        station_list.read_station_table,
-        station_list.read_station_metadata,
+        read_station_table,
+        read_station_metadata,
         observations.list_historical_files,
     ]
     for function in kept_for_the_session:

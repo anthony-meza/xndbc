@@ -2,7 +2,7 @@
 
 Where things are::
 
-    station_list.py   stations(): which stations exist, and where
+    stations.py       stations(): which stations exist, and where
     observations.py   historical() and realtime(): observations from many files
     ndbc_files.py     download one file, and turn it into a dataset
     accessor.py       ds.ndbc: the station map and the download report
@@ -18,7 +18,7 @@ from .observations import (
     list_historical_files,
     realtime,
 )
-from .station_list import stations
+from .stations import stations
 
 __all__ = [
     "stations",

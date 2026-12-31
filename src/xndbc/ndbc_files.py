@@ -211,20 +211,21 @@ def _read_adcp2(rows, date_names, names, data_type) -> pd.DataFrame:
         ``PROFILE_LATITUDE``, ``PROFILE_LONGITUDE`` and ``PROFILE_STATUS``.
     """
     rows = pd.Series(rows)
-    is_bin_row = ~rows.str.contains("LATITUDE:")
+    is_position_row = rows.str.contains("LATITUDE:")
 
-    # Take the word after each label
-    position = pd.DataFrame()
-    for label in ["LATITUDE", "LONGITUDE", "STATUS"]:
-        after_label = rows.str.partition(f"{label}:")[2]
-        position[f"PROFILE_{label}"] = after_label.str.split().str[0]
+    # Read the position rows as a table, without their labels
+    position = rows[is_position_row]
+    for label in ["LATITUDE:", "LONGITUDE:", "PROFILE_STATUS:"]:
+        position = position.str.replace(label, " ")
 
-    # Copy each profile's position down onto the rows of its depth bins
-    position = position.ffill()[is_bin_row]
-    position = position.apply(pd.to_numeric, errors="coerce").reset_index(drop=True)
+    position_names = ["PROFILE_LATITUDE", "PROFILE_LONGITUDE", "PROFILE_STATUS"]
+    position = _read_table(
+        position, date_names, ["instrument", "depth_bin"] + position_names, data_type
+    )
 
-    df = _read_table(rows[is_bin_row], date_names, names, data_type)
-    df = df.join(position)
+    # Give each depth bin the position of its profile
+    df = _read_table(rows[~is_position_row], date_names, names, data_type)
+    df = df.merge(position.drop(columns="depth_bin"), how="left", on=["time", "instrument"])
 
     return df.astype({"instrument": int, "depth_bin": int})
 

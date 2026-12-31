@@ -70,7 +70,7 @@ names = [n.upper() for n in header[0] if n not in DATE_COLUMNS]
   them comes last.
 - Imports at the top of the file, never inside a function.
 - f-strings, keyword arguments and named columns.
-- Plain text steps (`split`, `partition`, `removesuffix`) instead of regular
+- Plain text steps (`split`, `replace`, `removesuffix`) instead of regular
   expressions. Show an example of the text in a comment beside them.
 - `@cache` for results kept for the session.
 - NumPy-style docstrings with Parameters and Returns on every function that
@@ -81,7 +81,7 @@ names = [n.upper() for n in header[0] if n not in DATE_COLUMNS]
 ## Where things are
 
 - `__init__.py` is the table of contents. Keep its list of files current.
-- One file per question a reader has: `station_list.py` (which stations exist),
+- One file per question a reader has: `stations.py` (which stations exist),
   `observations.py` (historical and realtime), `ndbc_files.py` (download one file
   and turn it into a dataset), `ndbc.yaml` (what NDBC says about its data).
 - `settings.py` loads `ndbc.yaml` and sets the saved-files folder. `accessor.py`
@@ -98,8 +98,9 @@ names = [n.upper() for n in header[0] if n not in DATE_COLUMNS]
   values NDBC's pages do not describe (`####`, impossible dates): the file is
   reported as failed.
 - Do not guess: no pairing by order, no sniffing the text to learn what the
-  caller already knows. Use position only where NDBC's format fixes it, such as
-  the year at the end of a file name.
+  caller already knows.
+- Do not count characters or positions (`[:-5]`, `[-1]`). Split on something NDBC
+  writes, and name the pieces at once.
 - You decide. Do not hand the user a list of open issues; choose, do it, and
   say what you chose and why in one line each.
 

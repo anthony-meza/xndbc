@@ -108,9 +108,12 @@ def read_station_table() -> xr.Dataset:
     df = df.set_index("station_id").sort_index()
 
     # Positions are written like "42.346 N 70.651 W". Make north and east positive.
-    words = df["location"].str.split()
-    latitude = words.str[0].astype(float) * words.str[1].map({"N": 1, "S": -1})
-    longitude = words.str[2].astype(float) * words.str[3].map({"E": 1, "W": -1})
+    position = df["location"].str.split(expand=True)[[0, 1, 2, 3]]
+    position.columns = ["latitude", "north_south", "longitude", "east_west"]
+    latitude = position["latitude"].astype(float)
+    latitude *= position["north_south"].map({"N": 1, "S": -1})
+    longitude = position["longitude"].astype(float)
+    longitude *= position["east_west"].map({"E": 1, "W": -1})
 
     # Names and notes, which can hold HTML tags and entities such as &amp;
     df = df[list(NDBC["station_table"])].rename(columns=NDBC["station_table"])
