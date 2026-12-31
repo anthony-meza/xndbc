@@ -84,6 +84,12 @@ def test_historical_r1_is_in_percent():
     assert realtime.attrs["units"] == "1"
 
 
+def test_wave_summaries_write_minus_99_for_a_missing_direction():
+    text = "#YY MM DD hh mm WVHT MWD\n2026 12 01 00 00 1.2 -99\n2026 12 01 01 00 1.3 99"
+    data = read_observations(text, "spec", mode="realtime")
+    np.testing.assert_allclose(data.MWD, [np.nan, 99])
+
+
 def test_adcp_with_header_for_first_bin_only():
     data = read_observations(sample("adcp.txt"), "adcp", mode="historical")
     assert dict(data.sizes) == {"time": 2, "depth_bin": 2}

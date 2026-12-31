@@ -53,21 +53,16 @@ def read_station_metadata() -> xr.Dataset:
     text = ndbc_files.download_text(NDBC["addresses"]["station_metadata"])
     root = ElementTree.fromstring(text)
 
-    # A station holds one <history> per deployment, newest first. Copy the
-    # newest deployment's fields onto the station.
-    for station in root.findall("station[history]"):
-        station.attrib.update(station.find("history").attrib)
+    # A station holds one <history> per deployment, newest first
+    newest = [s.attrib | s.find("history").attrib for s in root.findall("station[history]")]
 
-    df = pd.read_xml(
-        StringIO(ElementTree.tostring(root, encoding="unicode")),
-        xpath="./station",
-        attrs_only=True,
-        parser="etree",
-        dtype={"id": str},
-    )
-
+    df = pd.DataFrame(newest)
     df["station_id"] = df["id"].str.lower()
     df = df.set_index("station_id")[list(NDBC["station_metadata"])]
+
+    # Fields with units are numbers
+    numbers = [n for n, facts in NDBC["station_metadata"].items() if "units" in facts]
+    df[numbers] = df[numbers].apply(pd.to_numeric)
 
     ds = df.to_xarray()
 

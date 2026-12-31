@@ -153,6 +153,15 @@ def test_realtime_returns_only_the_times_asked_for(noaa):
     assert days(start_time="2020-01-01", end_time="2020-01-02") == [1, 1]
 
 
+def test_resample_keeps_the_first_value_of_each_interval(noaa):
+    data = xndbc.observations(
+        "44013", data_type="stdmet", mode="realtime", resample="1h", progress=False
+    )
+    assert data.time.dt.day.values.tolist() == [1, 3]  # 00:00 and 00:10 on the 1st become one
+    assert data.WTMP.isel(time=0).item() == 12
+    assert data.WDIR.isel(time=0).item() == 350
+
+
 def test_missing_files_warn_or_raise(noaa):
     with pytest.warns(UserWarning, match="No NDBC link found for 1 of 2 stations"):
         data = xndbc.observations(
@@ -197,7 +206,7 @@ def test_failed_downloads_and_unreadable_files_are_reported(noaa):
 
 
 def test_errors_in_the_code_are_not_hidden(noaa, monkeypatch):
-    def broken(text, data_type, mode):
+    def broken(text, data_type, mode, resample):
         raise AttributeError("parser bug")
 
     monkeypatch.setattr(import_module("xndbc.observations"), "read_observations", broken)

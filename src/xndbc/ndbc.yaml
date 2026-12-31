@@ -102,7 +102,11 @@ variables:
   WVHT:  {units: m,      missing: 99,   long_name: Significant wave height}
   DPD:   {units: s,      missing: 99,   long_name: Dominant wave period}
   APD:   {units: s,      missing: 99,   long_name: Average wave period}
-  MWD:   {units: degree, missing: 999,  long_name: Direction waves at the dominant period come from}
+  MWD:
+    units: degree
+    missing: 999
+    long_name: Direction waves at the dominant period come from
+    spec: {missing: -99}  # not stated on NDBC's pages; seen in files such as 44013.spec
   PRES:
     units: hPa
     missing: 9999

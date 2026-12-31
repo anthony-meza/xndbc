@@ -53,6 +53,9 @@ data, and `xndbc.list_data_types()` lists the rest. Stations can be a station
 dataset, an ID string, or a list of IDs. NDBC keeps about 45 days of realtime
 observations. `start_time` and `end_time` are optional in that mode.
 
+Many buoys report every 10 minutes. For less data, `resample="1h"` keeps the first
+value of each hour.
+
 ## Examples
 
 - [Getting started](examples/getting_started.ipynb): every station in a region, in one call

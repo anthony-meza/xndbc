@@ -81,9 +81,9 @@ def _list_files(data_type: str, mode: str) -> pd.DataFrame:
         have a ``year``.
     """
     details = NDBC["data_types"][data_type]
-    published = {"historical": "file_letter" in details, "realtime": "realtime_ending" in details}
+    needed = {"historical": "file_letter", "realtime": "realtime_ending"}
 
-    if not published[mode]:
+    if needed[mode] not in details:
         raise ValueError(f"NDBC has no {mode} {data_type!r} files. See list_data_types().")
 
     if mode == "historical":
@@ -117,8 +117,8 @@ def _download_one_file(file) -> dict:
     Parameters
     ----------
     file : row of the table of requested files
-        Has ``url`` ("" when NDBC lists no such file), ``data_type`` and
-        ``mode`` ("historical" or "realtime").
+        Has ``url`` ("" when NDBC lists no such file), ``data_type``, ``mode``
+        ("historical" or "realtime") and ``resample``.
 
     Returns
     -------
@@ -131,7 +131,9 @@ def _download_one_file(file) -> dict:
 
     try:
         text = ndbc_files.download_text(file.url)
-        ds = read_observations(text, data_type=file.data_type, mode=file.mode)
+        ds = read_observations(
+            text, data_type=file.data_type, mode=file.mode, resample=file.resample
+        )
 
     except UNUSABLE_FILE_ERRORS as error:
         return {"status": "failed", "error": f"{type(error).__name__}: {error}", "ds": None}
@@ -141,6 +143,42 @@ def _download_one_file(file) -> dict:
     ds = ds.assign_coords(data_link=("time", links))
 
     return {"status": "success", "error": "", "ds": ds}
+
+
+def _describe_missing(report) -> str:
+    """Say which stations, years and files are missing.
+
+    Parameters
+    ----------
+    report : pandas.DataFrame
+        One row per requested file with ``station_id``, ``url``, ``status``, ``error``
+        and, for historical files, ``year``.
+
+    Returns
+    -------
+    str
+        One line for each kind of problem, or "" when every file was read.
+    """
+    no_link = report["status"] == "no link"
+    failed = report[report["status"] == "failed"]
+    lines = []
+
+    # Stations with no link at all, and stations missing only some years
+    empty = no_link.groupby(report["station_id"]).all()
+    some_years = report[no_link & ~report["station_id"].map(empty)]
+
+    if empty.any():
+        lines.append(f"No NDBC link found for {empty.sum()} of {len(empty)} stations.")
+
+    if len(some_years):
+        missing = some_years["station_id"] + " in " + some_years["year"].astype(str)
+        lines.append(f"No NDBC link found for {', '.join(missing)}.")
+
+    if len(failed):
+        lines.append(f"{len(failed)} of {len(report)} files could not be read:")
+        lines.append(failed[["url", "error"]].to_string(index=False, header=False, max_rows=10))
+
+    return "\n".join(lines)
 
 
 def _download_files(files, errors, progress, max_workers) -> tuple[xr.Dataset, pd.DataFrame]:
@@ -186,34 +224,17 @@ def _download_files(files, errors, progress, max_workers) -> tuple[xr.Dataset, p
     # Put each file's dataset and error beside its address
     files = files.join(pd.DataFrame(results))
     report = files.drop(columns="ds")
-    failed = report[report["status"] == "failed"]
-    no_link = report[report["status"] == "no link"]
+    read = files[files["status"] == "success"]
 
-    # Stations with no link at all, and stations missing only some years
-    empty = report.groupby("station_id")["status"].agg(lambda status: (status == "no link").all())
-    some_years = no_link[~no_link["station_id"].map(empty)]
-
-    problems = []
-    if empty.any():
-        problems.append(f"No NDBC link found for {empty.sum()} of {len(empty)} stations.")
-    if len(some_years):
-        missing = some_years["station_id"] + " in " + some_years["year"].astype(str)
-        problems.append(f"No NDBC link found for {', '.join(missing)}.")
-    if len(failed):
-        problems.append(
-            f"{len(failed)} of {len(files)} files could not be read, so their data are missing:\n"
-            f"{failed[['url', 'error']].to_string(index=False, header=False, max_rows=10)}"
-        )
-    problems = "\n".join(problems)
-
-    if problems and (errors == "raise" or "success" not in set(report["status"])):
-        raise RetrievalError(problems, report)
-    if problems:
-        warnings.warn(f"{problems}\nSee ds.ndbc.report().", UserWarning, stacklevel=3)
+    # Say what is missing
+    missing = _describe_missing(report)
+    if missing and (errors == "raise" or read.empty):
+        raise RetrievalError(missing, report)
+    if missing:
+        warnings.warn(f"{missing}\nSee ds.ndbc.report().", UserWarning, stacklevel=3)
 
     # Join each station's files along time. Where two files hold the same
     # time, the earlier file is kept.
-    read = files[files["status"] == "success"]
     per_station = []
 
     for station, datasets in read.groupby("station_id", sort=False)["ds"]:
@@ -244,7 +265,7 @@ def _download_files(files, errors, progress, max_workers) -> tuple[xr.Dataset, p
 
 def observations(
     stations, *, data_type, start_time=None, end_time=None, mode="historical",
-    errors="warn", progress=True, max_workers=6,
+    resample=None, errors="warn", progress=True, max_workers=6,
 ) -> xr.Dataset:
     """Get one type of NDBC observations between two times.
 
@@ -263,6 +284,10 @@ def observations(
         ``"historical"`` reads NDBC's yearly files, and needs both times.
         ``"realtime"`` reads about the last 45 days, which have had less quality
         control. Without times it returns everything NDBC has.
+    resample : str, optional
+        Interval such as ``"1h"`` or ``"1D"``, to get less data. Keeps the first value
+        of each variable in each interval, and does not average. None keeps every
+        observation.
     errors : {"warn", "raise"}
         ``"warn"`` returns the files that were read and warns about the
         rest. ``"raise"`` raises unless every file was read.
@@ -308,6 +333,7 @@ def observations(
     files["url"] = files["url"].fillna("")
     files["data_type"] = data_type
     files["mode"] = mode
+    files["resample"] = resample
 
     ds, report = _download_files(
         files, errors=errors, progress=progress, max_workers=max_workers

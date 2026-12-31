@@ -222,7 +222,7 @@ def _read_adcp2(rows, date_names, names) -> pd.DataFrame:
     return df.astype({"instrument": int, "depth_bin": int})
 
 
-def read_observations(text: str, data_type: str, mode: str) -> xr.Dataset:
+def read_observations(text: str, data_type: str, mode: str, resample=None) -> xr.Dataset:
     """Turn the text of one NDBC observation file into a dataset.
 
     Parameters
@@ -233,6 +233,8 @@ def read_observations(text: str, data_type: str, mode: str) -> xr.Dataset:
         Data type, for example ``"stdmet"``.
     mode : {"historical", "realtime"}
         Which of NDBC's two kinds of file this is.
+    resample : str, optional
+        Interval such as ``"1h"``. Keeps the first value in each interval.
 
     Returns
     -------
@@ -293,6 +295,10 @@ def read_observations(text: str, data_type: str, mode: str) -> xr.Dataset:
     # 99 is a missing wind speed but a valid wind direction.
     codes = {n: {facts["missing"]: np.nan} for n, facts in variables.items() if "missing" in facts}
     df = df.replace(codes)
+
+    # Give all observations of an interval the same time, so one value is kept below
+    if resample:
+        df["time"] = df["time"].dt.floor(resample)
 
     # Some files list a time twice, once with missing values and once with
     # measurements (for example 41001c1996). Keep the first value of each
