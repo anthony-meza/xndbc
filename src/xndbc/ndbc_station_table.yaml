@@ -1,0 +1,28 @@
+# NDBC's two lists of stations, and the fields xndbc takes from each.
+
+# Station table: https://www.ndbc.noaa.gov/data/stations/station_table.txt
+# Its fields, in order. The table separates them with "|".
+table_columns:
+  [station_id, owner, station_type, hull, name, payload, location, timezone, forecast, notes]
+
+# Station table fields kept as text in the dataset from xndbc.stations()
+text_columns: [name, owner, station_type, notes]
+
+# Station metadata: https://www.ndbc.noaa.gov/metadata/stationmetadata.xml
+# It lists each station's deployments, newest first. xndbc takes these fields
+# from the newest deployment. Descriptions follow NDBC's schema:
+#   https://www.ndbc.noaa.gov/metadata/stationmetadata.xsd
+#   elev: "the site elevation in meters above sea level"
+#   anemom_height: "the height above site elevation in meters of the anemometer"
+metadata:
+  pgm:
+    name: program
+    long_name: NDBC program
+  elev:
+    name: elevation
+    long_name: Site elevation above sea level at the newest deployment
+    units: m
+  anemom_height:
+    name: anemometer_height
+    long_name: Anemometer height above site elevation at the newest deployment
+    units: m

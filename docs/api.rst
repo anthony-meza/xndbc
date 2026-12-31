@@ -2,8 +2,8 @@ API reference
 =============
 
 For the complete workflow begin with
-:doc:`/examples/getting_started`; see :doc:`/examples/historical_analysis` for archive availability and measurement
-coverage. Product and variable tables appear below.
+:doc:`/examples/getting_started`; see :doc:`/examples/historical_analysis` for the
+download report and counting days with observations.
 
 Stations and observations
 -------------------------
@@ -15,39 +15,62 @@ Stations and observations
 Dataset helpers
 ---------------
 
-Importing ``xndbc`` registers ``dataset.ndbc``. Maps work with station or
-observation datasets. Archive availability reads NOAA indexes; coverage and
-reports operate on existing observations and provenance.
+Importing ``xndbc`` adds ``ds.ndbc`` to every dataset. ``plot_stations()`` draws the
+dataset returned by ``xndbc.stations()``. ``report()`` lists what happened to each
+file requested for a downloaded dataset.
 
 .. autoclass:: xndbc.accessor.NDBCAccessor
    :members:
 
-.. _products-and-variables:
+.. _data-types-and-variables:
 
-Products and variables
-----------------------
+Data types and variables
+------------------------
 
-These tables are generated from the same definitions used by the downloads and
-parser on every documentation build. Product support does not guarantee files
-or measurements at a particular station. Inspect ``xndbc.list_modes()`` and
-``stations.ndbc.availability()`` when choosing a download.
+Use ``list_data_types()`` to see which data types xndbc can read.
 
-Supported products
-~~~~~~~~~~~~~~~~~~
+.. code-block:: python
 
-.. ndbc-reference:: products
+   import xndbc
 
-Variable metadata
-~~~~~~~~~~~~~~~~~
+   print(xndbc.list_data_types())
+   stations = xndbc.stations("44013")
 
-Names follow NOAA headers. Units and descriptions are attached to data variable
-attributes. Numeric missing codes below become missing values for their specific
-variables; text markers such as ``MM`` and ``N/A`` are handled separately.
-Unknown variables retain header units when available. A code of ``None`` means
-no numeric sentinel is replaced for that variable.
+   data = xndbc.historical(stations, start_time="2020", end_time="2020")
+   print(data.WTMP.attrs)
 
-.. ndbc-reference:: variables
+How to interpret the observations
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-See :doc:`/examples/historical_analysis` for dimensions, sampling, coverage, and missing data, and
-`NOAA's measurement descriptions <https://www.ndbc.noaa.gov/faq/measdes.shtml>`_
-for measurement conventions.
+NOAA marks a missing value with a number that depends on the column. A wind
+direction of 99 degrees is valid, while a wind speed of 99 is missing. xndbc
+replaces these codes with NaN. The code of every column, with its units, is
+listed in ``src/xndbc/ndbc_variables.yaml``. Older column names are changed to
+the current ones, so ``WD`` becomes ``WDIR`` and ``BAR`` becomes ``PRES``.
+
+When a file lists a time twice, each variable keeps its first value that is
+not missing. Station positions, elevation and anemometer height are those of the newest
+deployment, which can differ from earlier years. NDBC's station metadata file
+lists every deployment:
+https://www.ndbc.noaa.gov/metadata/stationmetadata.xml
+
+xndbc reads a file as NDBC documents it. A file with a value NDBC's pages do
+not describe, such as an impossible date, is not repaired. It is reported as
+failed in ``ds.ndbc.report()``.
+
+Yearly historical files are downloaded once and kept on disk
+(``xndbc.download_ndbc_file.SAVED_FILES_FOLDER``). Delete that folder to
+download them again. Realtime files are downloaded on every call.
+
+The historical wave data types ``swr1`` and ``swr2`` store Fourier magnitudes in
+hundredths. xndbc multiplies these by 0.01 after masking missing values.
+Realtime magnitudes already use dimensionless units.
+
+ADCP data use ``depth_bin`` to identify bins. Use ``DEP`` for their
+depths in metres. Expanded ``adcp2`` profiles also have an ``instrument``
+dimension. Profile location and status are stored separately from the
+measurements. The reader preserves the quality flags without applying
+a quality filter.
+
+See `NOAA's measurement descriptions <https://www.ndbc.noaa.gov/faq/measdes.shtml>`_
+for units, conventions and flag definitions.

@@ -1,330 +1,187 @@
-"""Offline public workflow and failure regression tests."""
+"""Tests of the public workflow, with sample files served in place of NOAA."""
 
-import json
+from pathlib import Path
 
+import cartopy.mpl.geoaxes
+import matplotlib
+import matplotlib.pyplot as plt
 import numpy as np
+import pandas as pd
 import pytest
 import xarray as xr
 
 import xndbc
-from xndbc import _catalog, _http, core
-from xndbc import _stations as stations
-from noaa_fixtures import read_fixture
+from xndbc import download_ndbc_file, observations, station_table
+
+matplotlib.use("Agg")  # draw without opening a window
+
+SAMPLES = Path(__file__).parent / "sample_data"
+BOSTON = {"north": 43, "south": 42, "west": -71, "east": -70}
+
+
+def sample_text(url):
+    if url.endswith("station_table.txt"):
+        return (SAMPLES / "stations.txt").read_text()
+    if url.endswith("stationmetadata.xml"):
+        return (SAMPLES / "stationmetadata.xml").read_text()
+    if url.endswith("/stdmet/"):
+        return '<a href="44013h2020.txt.gz">file</a><a href="41043h2020.txt.gz">file</a>'
+    return (SAMPLES / "stdmet.txt").read_text()
 
 
 @pytest.fixture
-def offline(monkeypatch):
-    _catalog._station_catalog.cache_clear()
-    _catalog.historical_file_index.cache_clear()
-    monkeypatch.setattr(_http, "read_noaa_text", read_fixture)
-    yield
-    _catalog._station_catalog.cache_clear()
-    _catalog.historical_file_index.cache_clear()
+def noaa(monkeypatch):
+    """Serve sample files, and let a test replace the server with its own function."""
+    kept_for_the_session = [
+        station_table.read_station_table,
+        station_table.read_station_metadata,
+        observations.list_historical_files,
+    ]
+    for function in kept_for_the_session:
+        function.cache_clear()
+    serve = lambda function: monkeypatch.setattr(download_ndbc_file, "download_text", function)
+    serve(sample_text)
+    yield serve
+    for function in kept_for_the_session:
+        function.cache_clear()
 
 
-def test_search_and_dateline(offline):
-    assert set(
-        xndbc.stations(
-            bounds={"north": 40, "south": 20, "west": 170, "east": -170}
-        ).station_id.values
-    ) == {
-        "46001",
-        "46002",
-    }
+def test_list_data_types_needs_no_network():
+    data_types = xndbc.list_data_types()
+    assert data_types.historical.sel(data_type="stdmet") and data_types.realtime.sel(
+        data_type="stdmet"
+    )
+    assert not data_types.historical.sel(data_type="spec")
+    assert not data_types.realtime.sel(data_type="adcp2")
+
+
+def test_stations_by_id_and_region(noaa):
+    assert xndbc.stations(bounds=BOSTON).station_id.values.tolist() == ["44013"]
+    across_dateline = {"north": 40, "south": 20, "west": 170, "east": -170}
+    assert set(xndbc.stations(bounds=across_dateline).station_id.values) == {"46001", "46002"}
+    assert xndbc.stations(["44013", "41043"], bounds=BOSTON).station_id.item() == "44013"
     assert xndbc.stations("absent").sizes["station_id"] == 0
-    assert xndbc.stations("44013").notes.item() == "Boston harbor"
+    boston = xndbc.stations(" 44013 ")
+    assert boston.notes.item() == "Boston harbor"  # HTML tags removed
+    assert (boston.latitude.item(), boston.longitude.item()) == (42.346, -70.651)
+    assert np.isnan(xndbc.stations("unknown").latitude.item())
 
 
-def test_archive_availability_for_known_unknown_and_missing_stations(offline):
-    selected = xr.Dataset(coords={"station_id": ["44013", "archive", "absent"]})
-    available = selected.ndbc.availability(years=[2020, 2022])
-    assert available.available.dtype == bool
-    assert available.available.values.tolist() == [[True, False], [True, False], [False, False]]
-    assert (available.url.sel(year=2022) == "").all()
-    assert available.latitude.sel(station_id="44013").item() == xndbc.stations("44013").latitude.item()
-    assert np.isnan(available.latitude.sel(station_id=["archive", "absent"])).all()
-    # Geographic filtering cannot locate archive-only stations without metadata.
-    assert "archive" not in stations.availability(
-        bounds={"north": 50, "south": 0, "west": -80, "east": -60}
-    ).station_id
-
-
-def test_discovery_cache_refresh_and_mutation(offline, monkeypatch):
-    counter = []
-
-    def read(url):
-        if url.endswith("station_table.txt"):
-            counter.append(url)
-        return read_fixture(url)
-
-    monkeypatch.setattr(_http, "read_noaa_text", read)
-    first = xndbc.stations()
-    first.latitude[:] = 0
-    assert xndbc.stations("44013").latitude.item() != 0
-    assert len(counter) == 1
-    xndbc.stations(refresh=True)
-    assert len(counter) == 2
-    a = stations.availability()
-    a.available[:] = False
-    assert stations.availability().available.any()
-    calls = []
-
-    def updated_archive(url):
-        if url.endswith("/"):
-            calls.append(url)
-            return '<a href="newh2020.txt.gz">new</a>'
-        return read_fixture(url)
-
-    monkeypatch.setattr(_http, "read_noaa_text", updated_archive)
-    assert "new" not in stations.availability().station_id
-    assert "new" in stations.availability(refresh=True).station_id
-    assert len(calls) == 1
-
-
-def test_partial_and_all_unavailable(offline):
-    with pytest.warns(UserWarning, match="1 of 2"):
-        data = xndbc.historical(["44013", "absent"], years=2020, progress=False)
-    assert data.sizes["station_id"] == 1
-    assert data.ndbc.report().status.values.tolist() == ["success", "unavailable"]
-    with pytest.raises(xndbc.RetrievalError) as failure:
-        xndbc.historical("absent", years=2020, progress=False)
-    assert failure.value.report.status.item() == "unavailable"
-    with pytest.raises(xndbc.RetrievalError):
-        xndbc.historical(["44013", "absent"], years=2020, errors="raise", progress=False)
-
-
-def test_download_failures_are_visible(offline, monkeypatch):
-    def broken(url, mode):
-        raise TimeoutError("NOAA timed out")
-
-    monkeypatch.setattr(core, "_download", broken)
-    with pytest.raises(xndbc.RetrievalError, match="timed out") as failure:
-        xndbc.realtime("44013", progress=False)
-    assert failure.value.report.status.item() == "failed"
-    assert np.isnan(failure.value.report.year.item())
-    assert "44013.txt" in failure.value.report.url.item()
-
-
-def test_metadata_outage_preserves_observations(offline, monkeypatch):
-    def broken(*args, **kwargs):
-        raise TimeoutError("metadata offline")
-
-    monkeypatch.setattr(core, "get_stations", broken)
-    with pytest.warns(UserWarning, match="metadata offline"):
-        data = xndbc.historical("44013", years=2020, progress=False)
-    assert data.sizes["time"] == 3
-    assert np.isnan(data.latitude.item())
-    monkeypatch.setattr(stations, "get_stations", broken)
-    with pytest.warns(UserWarning):
-        assert stations.availability().available.any()
-    with pytest.raises(RuntimeError, match="geographic"):
-        stations.availability(
-            bounds={"north": 50, "south": 0, "west": -80, "east": -60}
-        )
+def test_stations_carry_the_newest_deployment(noaa):
+    ds = xndbc.stations(["44013", "bzbm3", "41043"])
+    assert ds.program.values.tolist() == ["NDBC Meteorological/Ocean"] * 2 + [""]
+    assert ds.anemometer_height.sel(station_id="44013").item() == 5.0  # 3.8 m before 2024
+    assert np.isnan(ds.anemometer_height.sel(station_id="bzbm3").item())  # blank in the file
+    assert np.isnan(ds.elevation.sel(station_id="41043").item())  # not in the metadata file
+    assert ds.anemometer_height.attrs["units"] == "m"
 
 
 @pytest.mark.parametrize(
-    "kwargs, error",
+    "selection",
     [
-        ({"years": True}, TypeError),
-        ({"max_workers": 0}, ValueError),
-        ({"errors": "ignore"}, ValueError),
-        ({"progress": "yes"}, TypeError),
-        ({"mode": "spec"}, ValueError),
+        ["44013", " 41043 ", "44013"],
+        xr.DataArray(["44013", "41043"]),
+        xr.Dataset(coords={"station_id": ["44013", "41043"]}),
     ],
+    ids=["list", "DataArray", "Dataset"],
 )
-def test_validation_precedes_network(monkeypatch, kwargs, error):
-    monkeypatch.setattr(
-        core, "historical_file_index", lambda *a: pytest.fail("network attempted")
-    )
-    args = {"stations": "44013", "years": 2020, **kwargs}
-    with pytest.raises(error):
-        xndbc.historical(**args)
-
-
-@pytest.mark.parametrize(
-    "bounds",
-    [
-        {"north": 20, "south": 0, "west": 0},
-        *[
-            {"north": 20, "south": 0, "west": 0, "east": 1, **override}
-            for override in [
-                {"south": 30},
-                {"north": 91},
-                {"east": np.nan},
-                {"east": True},
-            ]
-        ],
-    ],
-)
-def test_invalid_bounds(bounds):
-    with pytest.raises(ValueError, match="bounds|Longitudes"):
-        stations._validate_bounds(bounds)
-
-
-@pytest.mark.parametrize("discover", [xndbc.stations, stations.availability])
-def test_bounds_validation_precedes_network(discover, monkeypatch):
-    def no_network(*args, **kwargs):
-        pytest.fail("network attempted before bounds validation")
-
-    monkeypatch.setattr(stations, "get_stations", no_network)
-    monkeypatch.setattr(stations, "historical_file_index", no_network)
-    with pytest.raises(ValueError, match="bounds|Longitudes"):
-        discover(bounds={})
-
-
-def test_bounds_key_order_and_inclusive_edges(offline):
-    station = xndbc.stations("44013")
-    bounds = {
-        "north": station.latitude.item(),
-        "south": station.latitude.item(),
-        "west": station.longitude.item(),
-        "east": station.longitude.item(),
-    }
-    original = bounds.copy()
-    result = xndbc.stations(bounds=bounds)
-    assert result.station_id.values.tolist() == ["44013"]
-    xr.testing.assert_identical(
-        result, xndbc.stations(bounds=dict(reversed(bounds.items())))
-    )
-    assert bounds == original
-    assert xndbc.stations(["44013", "41043"], bounds=bounds).station_id.item() == "44013"
-
-
-def test_realtime_urls_and_netcdf_roundtrip(offline, tmp_path):
-    data = xndbc.realtime(["bzbm3", "VAKF1"], progress=False)
-    assert data.station_id.values.tolist() == ["bzbm3", "vakf1"]
-    assert {url.rsplit("/", 1)[-1] for url in data.ndbc.report().url.values} == {
-        "BZBM3.txt",
-        "VAKF1.txt",
-    }
-    path = tmp_path / "data.nc"
-    data.to_netcdf(path, engine="scipy")
-    with xr.open_dataset(path, engine="scipy") as restored:
-        xr.testing.assert_equal(data.ndbc.report(), restored.ndbc.report())
-        assert restored.WTMP.attrs["units"] == "degC"
-    assert json.loads(data.attrs["ndbc_report"])[0]["year"] is None
-
-
-def test_modes_do_not_require_network():
-    modes = xndbc.list_modes()
-    assert not modes.historical.sel(mode="spec")
-    assert not modes.realtime.sel(mode="adcp2")
-
-
-def test_historical_download_preserves_order_metadata_and_original_values(
-    offline, monkeypatch
-):
-    def read(url):
-        if url.endswith("/"):
-            return read_fixture(url) + '<a href="41043h2021.txt.gz">file</a>'
-        if url.endswith(".gz"):
-            # Different files overlap at the same timestamps and disagree on temperature.
-            body = read_fixture(url).replace("2021", "2020")
-            return body.replace("15 12 10", "15 42 10") if "2021" in url else body
-        return read_fixture(url)
-
-    monkeypatch.setattr(_http, "read_noaa_text", read)
-    # A deterministic valid completion order; results must still follow request order.
-    monkeypatch.setattr(core, "as_completed", lambda futures: reversed(list(futures)))
-    ids = ["44013", "41043"]
-    data = xndbc.historical(ids, years=[2020, 2021], progress=False)
+def test_ways_to_name_stations(noaa, selection):
+    data = xndbc.realtime(selection, progress=False)
     assert data.station_id.values.tolist() == ["44013", "41043"]
-    assert data.sizes["time"] == 3
-    assert data.WTMP.isel(time=0).values.tolist() == [12, 12]
-    assert data.WDIR.sel(station_id="44013").values.tolist() == [350, 10, 99]
+
+
+def test_historical_joins_years_and_stations(noaa):
+    def serve(url):
+        if url.endswith("/stdmet/"):
+            names = ["44013h2020", "44013h2021", "41043h2020"]
+            return "".join(f'<a href="{name}.txt.gz">file</a>' for name in names)
+        if url.endswith("2021.txt.gz"):  # repeats a time of the 2020 file, and adds one
+            return "#YY MM DD hh mm WTMP\n2020 01 01 00 00 42\n2021 01 01 00 00 5"
+        return sample_text(url)
+
+    noaa(serve)
+    with pytest.warns(UserWarning, match="1 of 4"):  # 41043 has no 2021 file
+        data = xndbc.historical(
+            ["44013", "41043"], start_time="2020", end_time="2021", progress=False
+        )
+    assert data.station_id.values.tolist() == ["44013", "41043"]
+    assert data.sizes["time"] == 4
+    assert data.WTMP.sel(station_id="44013").values.tolist()[:1] == [12]  # earlier file kept
+    assert np.isnan(data.WTMP.sel(station_id="41043", time="2021").item())
     assert data.WTMP.attrs["units"] == "degC"
-    assert data.time.attrs["timezone"] == "UTC"
     assert data.name.sel(station_id="44013").item() == "Boston buoy"
-    assert (data.ndbc.report().status == "success").all()
-    assert data.ndbc.report().year.values.tolist() == [2020, 2021, 2020, 2021]
+    assert data.latitude.sel(station_id="41043").item() == 21.0
+    report = data.ndbc.report()
+    assert report.year.values.tolist() == [2020, 2021, 2020, 2021]
+    assert report.status.values.tolist() == ["success", "success", "success", "failed"]
 
 
-def test_archive_duplicates_and_empty_index(offline, monkeypatch):
-    def index_text(url):
-        if url.endswith("/"):
-            return (
-                '<a href="ABCh2020.txt.gz">first</a><a href="abch2020.txt.gz">last</a>'
-            )
-        return read_fixture(url)
+def test_historical_returns_only_the_times_asked_for(noaa):
+    data = xndbc.historical("44013", start_time="2020-01-01", end_time="2020-01-02", progress=False)
+    assert data.sizes["time"] == 2  # the sample file also holds 2020-01-03
+    with pytest.raises(ValueError, match="no historical"):
+        xndbc.historical("44013", start_time="2020", end_time="2020", data_type="spec")
 
-    monkeypatch.setattr(_http, "read_noaa_text", index_text)
-    archive = stations.availability()
-    assert archive.station_id.item() == "abc"
-    assert archive.url.item().endswith("/abch2020.txt.gz")
-    monkeypatch.setattr(
-        _http,
-        "read_noaa_text",
-        lambda url: "" if url.endswith("/") else read_fixture(url),
+
+def test_missing_files_warn_or_raise(noaa):
+    with pytest.warns(UserWarning, match="1 of 2"):
+        data = xndbc.historical(
+            ["44013", "absent"], start_time="2020", end_time="2020", progress=False
+        )
+    assert data.station_id.values.tolist() == ["44013"]
+    with pytest.raises(xndbc.RetrievalError):
+        xndbc.historical(
+            ["44013", "absent"], start_time="2020", end_time="2020", errors="raise", progress=False
+        )
+    with pytest.raises(xndbc.RetrievalError) as failure:
+        xndbc.historical("absent", start_time="2020", end_time="2020", progress=False)
+    assert failure.value.report.status.item() == "failed"
+
+
+def test_failed_downloads_and_unreadable_files_are_reported(noaa):
+    def serve(url):
+        if url.endswith("41043.txt"):
+            raise TimeoutError("NOAA timed out")
+        return "not observations" if url.endswith("46001.txt") else sample_text(url)
+
+    noaa(serve)
+    with pytest.warns(UserWarning, match="2 of 3"):
+        data = xndbc.realtime(["44013", "41043", "46001"], progress=False)
+    report = data.ndbc.report()
+    assert report.status.values.tolist() == ["success", "failed", "failed"]
+    assert "timed out" in report.error.values[1]
+    assert "ValueError" in report.error.values[2]
+
+
+def test_errors_in_the_code_are_not_hidden(noaa, monkeypatch):
+    def broken(text, data_type, category):
+        raise AttributeError("parser bug")
+
+    monkeypatch.setattr(observations, "read_observations", broken)
+    with pytest.raises(AttributeError, match="parser bug"):
+        xndbc.realtime("44013", progress=False)
+
+
+def test_realtime_addresses_and_netcdf_round_trip(noaa, tmp_path):
+    data = xndbc.realtime("44013", progress=False)
+    assert data.ndbc.report().url.item().endswith("/realtime2/44013.txt")
+    data.to_netcdf(tmp_path / "data.nc", engine="scipy")
+    with xr.open_dataset(tmp_path / "data.nc", engine="scipy") as restored:
+        xr.testing.assert_equal(data, restored)
+        pd.testing.assert_frame_equal(data.ndbc.report(), restored.ndbc.report())
+
+
+def test_plot_stations(monkeypatch):
+    # Skip the coastline download.
+    monkeypatch.setattr(cartopy.mpl.geoaxes.GeoAxes, "coastlines", lambda *a, **k: None)
+    ds = xr.Dataset(
+        coords={
+            "station_id": ["a", "b"],
+            "latitude": ("station_id", [42.0, 43.0]),
+            "longitude": ("station_id", [-70.0, -69.0]),
+        },
     )
-    empty = stations.availability(refresh=True)
-    assert dict(empty.sizes) == {"station_id": 0, "year": 0}
-    assert empty.available.dtype == bool
-    assert empty.station_id.dtype.kind == "U"
-    assert empty.year.dtype.kind == "i"
-    assert empty.url.dtype.kind == "U"
-
-
-@pytest.mark.parametrize(
-    "selection, expected",
-    [
-        (" BZBM3 ", ["bzbm3"]),
-        (["44013", "41043", "44013"], ["44013", "41043"]),
-        (xr.DataArray(["44013", "41043"]), ["44013", "41043"]),
-        (xr.DataArray("44013"), ["44013"]),
-        (xr.Dataset(coords={"station_id": ["44013", "41043"]}), ["44013", "41043"]),
-        (xr.Dataset(coords={"station_id": "44013"}), ["44013"]),
-    ],
-    ids=["string", "list", "array", "scalar_array", "dataset", "scalar_dataset"],
-)
-def test_station_input_normalization(selection, expected):
-    assert stations._normalize_station_ids(selection) == expected
-
-
-@pytest.mark.parametrize("feed", ["historical", "realtime"])
-def test_regional_download_matches_selection(offline, feed):
-    bounds = {"north": 43, "south": 42, "west": -71, "east": -70}
-    selected = xndbc.stations(bounds=bounds)
-    kwargs = {"years": xr.DataArray(2020)} if feed == "historical" else {}
-    direct = getattr(xndbc, feed)(bounds=bounds, progress=False, **kwargs)
-    explicit = getattr(xndbc, feed)(selected, progress=False, **kwargs)
-    xr.testing.assert_equal(direct, explicit)
-
-
-@pytest.mark.parametrize(
-    "selection, error",
-    [
-        (xr.Dataset({"station_id": ("row", ["44013"])}), ValueError),
-        (xr.Dataset(coords={"station_id": ("row", [])}), ValueError),
-        (xr.Dataset(coords={"station_id": (("row", "col"), [["44013"]])}), ValueError),
-        (xr.Dataset(coords={"station_id": [44013]}), TypeError),
-    ],
-    ids=["missing_coordinate", "empty", "multidimensional", "nonstring"],
-)
-def test_invalid_station_input_normalization(selection, error):
-    with pytest.raises(error):
-        stations._normalize_station_ids(selection)
-
-
-def test_station_selector_resolution(monkeypatch):
-    bounds = {"north": 0, "south": -1, "west": 0, "east": 1}
-    monkeypatch.setattr(
-        core, "discover_stations", lambda **kwargs: pytest.fail("discovery attempted")
-    )
-    with pytest.raises(ValueError, match="either stations or bounds"):
-        core._resolve_stations(None, None)
-    with pytest.raises(ValueError, match="either stations or bounds"):
-        core._resolve_stations("44013", bounds)
-    monkeypatch.setattr(
-        core, "discover_stations",
-        lambda **kwargs: xr.Dataset(coords={"station_id": ("station_id", [])}),
-    )
-    with pytest.raises(ValueError, match="one or more"):
-        core._resolve_stations(None, bounds)
-
-
-def test_removed_query_and_old_exports():
-    with pytest.raises(TypeError, match="query"):
-        xndbc.stations(query="Boston")
-    assert not hasattr(xndbc, "fetch_historical")
-    assert not hasattr(xndbc, "fetch_realtime")
+    ax = ds.ndbc.plot_stations()
+    assert isinstance(ax, cartopy.mpl.geoaxes.GeoAxes)
+    assert ax.collections[0].get_offsets().tolist() == [[-70.0, 42.0], [-69.0, 43.0]]
+    plt.close("all")

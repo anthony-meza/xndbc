@@ -5,5 +5,5 @@ xndbc documentation
 
 The documentation homepage is now at :doc:`/index`.
 
-Start with :doc:`/examples/getting_started`, browse the :doc:`user_guide`, or look up the
-:doc:`api` and :doc:`examples`.
+See :doc:`installation`, start with :doc:`/examples/getting_started`, or browse
+the :doc:`api` and :doc:`examples`.

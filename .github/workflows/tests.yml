@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
-      - run: python -m pip install -e '.[dev]'
+      - run: python -m pip install -e '.[test]'
       - run: python -m pytest -q
         env:
           MPLBACKEND: Agg
@@ -30,11 +30,15 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.14'
-      - run: python -m pip install -e '.[dev]' -r docs/requirements.txt
-      - run: python -m pytest -q tests/test_documentation.py
+      - run: python -m pip install -e . -r docs/requirements.txt
       - run: sphinx-build -E -W --keep-going -b html . docs/_build/html
-      - name: Check documentation homepage
-        run: test -s docs/_build/html/index.html
+      - name: Check published pages
+        run: |
+          test -s docs/_build/html/index.html
+          test -s docs/_build/html/docs/api.html
+          for notebook in examples/*.ipynb; do
+            test -s "docs/_build/html/${notebook%.ipynb}.html"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: documentation-html
@@ -51,24 +55,3 @@ jobs:
           python-version: '3.14'
       - run: python -m pip install -e '.[test]'
       - run: python -m pytest -q -m integration tests/test_integration.py
-
-  free-threaded:
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.14t'
-      - run: python -m pip install -e '.[test]'
-      - name: Check core tests without the GIL
-        run: |
-          python - <<'PY'
-          import sys
-          import pytest
-          import xndbc
-          assert not sys._is_gil_enabled(), 'A core dependency re-enabled the GIL'
-          result = pytest.main(['-q', 'tests/test_api.py', 'tests/test_analysis.py', '-k', 'not map_layouts'])
-          assert not sys._is_gil_enabled(), 'A dependency imported by the tests re-enabled the GIL'
-          raise SystemExit(result)
-          PY

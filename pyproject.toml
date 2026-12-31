@@ -14,9 +14,11 @@ authors = [
 ]
 dependencies = [
   "numpy>=2.3.3",
-  "pandas>=2.3.3",
-  "xarray[complete]>=2024.9.0",
+  "pandas>=3.0",
+  "xarray[complete]>=2026.4.0",
   "tqdm>=4.66.0",
+  "pooch>=1.8.0",
+  "pyyaml>=6.0",
   # Cartopy map rendering: https://github.com/SciTools/cartopy/issues/2682
   "matplotlib>=3.9.2,<3.11",
   "cartopy>=0.24.1",
@@ -36,6 +38,9 @@ package-dir = {"" = "src"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+xndbc = ["*.yaml"]
 
 [tool.pytest.ini_options]
 addopts = "-m 'not integration'"

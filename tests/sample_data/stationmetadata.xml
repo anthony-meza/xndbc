@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<stations created="2026-01-01T00:00:00Z">
+ <station id="44013" name="Boston buoy" owner="NDBC" pgm="NDBC Meteorological/Ocean" type="moored buoy">
+  <history start="2024-04-23" stop="" lat="42.346" lng="-70.651" elev="0" met="y" hull="2.1D13" anemom_height="5.0"/>
+  <history start="2001-04-24" stop="2024-04-23" lat="42.354" lng="-70.691" elev="0" met="y" hull="3D06" anemom_height="3.8"/>
+ </station>
+ <station id="BZBM3" name="Buzzards Bay" owner="NDBC" pgm="NDBC Meteorological/Ocean" type="fixed">
+  <history start="2010-01-01" stop="" lat="41.5" lng="-70.7" elev="0" met="y" hull="" anemom_height=""/>
+ </station>
+</stations>

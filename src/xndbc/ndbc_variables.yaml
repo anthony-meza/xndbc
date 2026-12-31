@@ -1,0 +1,200 @@
+# NDBC data types that xndbc reads, and the columns of their text files.
+#
+# Names, meanings and units follow NOAA's "Measurement Descriptions and Units":
+#   https://www.ndbc.noaa.gov/faq/measdes.shtml
+# Data types and file extensions follow the NDBC Web Data Guide (June 2023):
+#   https://www.ndbc.noaa.gov/docs/ndbc_web_data_guide.pdf
+#
+# For each data type:
+#   description              what it measures
+#   realtime_extension       file suffix in NDBC's realtime folder (absent: no realtime files)
+#   historical               whether NDBC keeps yearly historical files
+#   file_format              table, spectrum, adcp or adcp2 (NDBC's expanded ADCP format)
+#   old_names                column names used in older files, and their current name
+#   multiply_historical_by   converts values in historical files to the listed units
+#   variables                for each column: long_name, units, and the number that
+#                            means "no measurement" (missing). Columns marked text
+#                            hold words, not numbers. A column marked
+#                            same_for_every: frequency (or depth_bin) is given
+#                            once per spectrum (or ADCP profile), so its value
+#                            is the same at every frequency (or depth bin).
+#
+# Missing codes: NDBC states only that historical files use "a variable number of
+# 9's ... depending on the data type". The codes here are the all-nines value of
+# each column as it appears in the historical files. A code applies to its own
+# column: 99 is a missing wind speed but a valid wind direction.
+#
+# This table is not complete. NDBC also publishes data types that xndbc does not
+# read (drift, dart, rain, srad, tide). A column that is not listed here still
+# loads, without units, and its missing code is not replaced.
+
+stdmet:
+  description: Standard meteorological data
+  realtime_extension: txt
+  historical: true
+  file_format: table
+  old_names: {WD: WDIR, BAR: PRES}  # NOAA: PRES is "labeled BAR in Historical files"
+  variables:
+    WDIR: {long_name: Direction the wind is coming from, units: degree, missing: 999}
+    WSPD: {long_name: Wind speed (8-minute mean on buoys), units: m s-1, missing: 99}
+    GST:  {long_name: Peak 5 or 8 second gust speed, units: m s-1, missing: 99}
+    WVHT: {long_name: Significant wave height, units: m, missing: 99}
+    DPD:  {long_name: Dominant wave period, units: s, missing: 99}
+    APD:  {long_name: Average wave period, units: s, missing: 99}
+    MWD:  {long_name: Direction waves at the dominant period come from, units: degree, missing: 999}
+    PRES: {long_name: Sea level pressure, units: hPa, missing: 9999}
+    ATMP: {long_name: Air temperature, units: degC, missing: 999}
+    WTMP: {long_name: Sea surface temperature, units: degC, missing: 999}
+    DEWP: {long_name: Dew point temperature, units: degC, missing: 999}
+    VIS:  {long_name: Station visibility, units: nmi, missing: 99}
+    PTDY: {long_name: Three-hour pressure tendency, units: hPa}
+    TIDE: {long_name: Water level above or below mean lower low water, units: ft, missing: 99}
+
+cwind:
+  description: Continuous winds data
+  realtime_extension: cwind
+  historical: true
+  file_format: table
+  old_names: {DIR: WDIR, SPD: WSPD, GSP: GST}  # NOAA: "DIR in Historical files"
+  variables:
+    WDIR:  {long_name: Ten-minute average wind direction, units: degree, missing: 999}
+    WSPD:  {long_name: Ten-minute average wind speed, units: m s-1, missing: 99}
+    GDR:   {long_name: Direction of the maximum gust of the hour, units: degree, missing: 999}
+    GST:   {long_name: Maximum 5-second gust of the hour, units: m s-1, missing: 99}
+    GTIME: {long_name: Time of the hourly peak gust (hhmm UTC), missing: 9999}
+    GMN:   {long_name: Time of the hourly peak gust in older files, missing: 99}
+
+supl:
+  description: Supplemental measurements data
+  realtime_extension: supl
+  historical: true
+  file_format: table
+  old_names: {PRESS: PRES}  # not on NDBC's list; seen in 2005 files such as 42058s2005
+  variables:
+    PRES:  {long_name: Lowest one-minute pressure of the hour, units: hPa, missing: 9999}
+    PTIME: {long_name: Time of the lowest pressure (hhmm UTC), missing: 9999}
+    WSPD:  {long_name: Highest one-minute wind speed of the hour, units: m s-1, missing: 99}
+    WDIR:  {long_name: Direction of the highest one-minute wind, units: degree, missing: 999}
+    WTIME: {long_name: Time of the highest wind (hhmm UTC), missing: 9999}
+
+ocean:
+  description: Oceanographic data
+  realtime_extension: ocean
+  historical: true
+  file_format: table
+  variables:
+    DEPTH: {long_name: Measurement depth, units: m, missing: 99999}
+    OTMP:  {long_name: Ocean temperature (direct measurement), units: degC, missing: 999}
+    COND:  {long_name: Conductivity, units: mS cm-1, missing: 999}
+    SAL:   {long_name: Salinity (Practical Salinity Scale 1978), units: psu, missing: 999}
+    O2%:   {long_name: Oxygen saturation, units: "%", missing: 999}
+    O2PPM: {long_name: Dissolved oxygen, units: ppm, missing: 99}
+    CLCON: {long_name: Chlorophyll concentration, units: ug l-1, missing: 999}
+    TURB:  {long_name: Turbidity, units: FTU, missing: 99}
+    PH:    {long_name: pH, missing: 99}
+    EH:    {long_name: Redox potential, units: mV, missing: 99}
+
+spec:
+  description: Spectral wave summaries
+  realtime_extension: spec
+  historical: false
+  file_format: table
+  variables:
+    WVHT: {long_name: Significant wave height, units: m}
+    SWH:  {long_name: Swell height, units: m}
+    SWP:  {long_name: Swell period, units: s}
+    WWH:  {long_name: Wind wave height, units: m}
+    WWP:  {long_name: Wind wave period, units: s}
+    SWD:  {long_name: Swell direction (compass point), text: true}
+    WWD:  {long_name: Wind wave direction (compass point), text: true}
+    STEEPNESS: {long_name: Wave steepness category, text: true}
+    APD:  {long_name: Average wave period, units: s}
+    MWD:  {long_name: Direction waves at the dominant period come from, units: degree}
+
+adcp:
+  description: Acoustic Doppler Current Profiler (ADCP) data
+  realtime_extension: adcp
+  historical: true
+  file_format: adcp
+  variables:
+    DEP: {long_name: Depth of the middle of the bin, units: m}
+    # NOAA: 360 is due north, and 0 means no measurable current.
+    DIR: {long_name: Direction the current flows toward, units: degree, missing: 999}
+    SPD: {long_name: Current speed, units: cm s-1, missing: 999}
+
+adcp2:
+  description: ADCP data in the expanded ADCP format
+  historical: true
+  file_format: adcp2
+  old_names: {I: instrument, BIN: depth_bin, DEPTH: DEP, SPEED: SPD}
+  variables:
+    DEP:    {long_name: Depth of the middle of the bin, units: m}
+    DIR:    {long_name: Direction the current flows toward, units: degree, missing: 999}
+    SPD:    {long_name: Current speed, units: cm s-1, missing: 999}
+    ERRVL:  {long_name: Error velocity, units: cm s-1, missing: 999}
+    VERVL:  {long_name: Vertical velocity, units: cm s-1, missing: 999}
+    "%GOOD3": {long_name: Good three-beam solutions, units: "%", missing: 999}
+    "%GOOD4": {long_name: Good four-beam solutions, units: "%", missing: 999}
+    "%GOODE": {long_name: Rejected transformations, units: "%", missing: 999}
+    EI1:    {long_name: Echo intensity of beam 1, missing: 999}
+    EI2:    {long_name: Echo intensity of beam 2, missing: 999}
+    EI3:    {long_name: Echo intensity of beam 3, missing: 999}
+    EI4:    {long_name: Echo intensity of beam 4, missing: 999}
+    CM1:    {long_name: Correlation magnitude of beam 1, missing: 999}
+    CM2:    {long_name: Correlation magnitude of beam 2, missing: 999}
+    CM3:    {long_name: Correlation magnitude of beam 3, missing: 999}
+    CM4:    {long_name: Correlation magnitude of beam 4, missing: 999}
+    # One digit per test: 0 not evaluated, 1 failed, 2 suspect, 3 good, 9 missing.
+    FLAGS:  {long_name: Nine quality flags (one digit each), text: true}
+    PROFILE_LATITUDE:
+      {long_name: Latitude reported with the ADCP profile, units: degrees_north, same_for_every: depth_bin}
+    PROFILE_LONGITUDE:
+      {long_name: Longitude reported with the ADCP profile, units: degrees_east, same_for_every: depth_bin}
+    PROFILE_STATUS:
+      {long_name: ADCP profile status code, same_for_every: depth_bin}
+
+swden:
+  description: Spectral wave density
+  realtime_extension: data_spec
+  historical: true
+  file_format: spectrum
+  variables:
+    SWDEN:    {long_name: Wave spectral density, units: m2 Hz-1, missing: 999}
+    SEP_FREQ:
+      {long_name: Frequency separating swell from wind waves, units: Hz, missing: 9.999, same_for_every: frequency}
+
+swdir:
+  description: Spectral wave direction (alpha1)
+  realtime_extension: swdir
+  historical: true
+  file_format: spectrum
+  variables:
+    SWDIR: {long_name: Mean wave direction, units: degree, missing: 999}
+
+swdir2:
+  description: Spectral wave direction (alpha2)
+  realtime_extension: swdir2
+  historical: true
+  file_format: spectrum
+  variables:
+    SWDIR2: {long_name: Principal wave direction, units: degree, missing: 999}
+
+# NOAA: "The R1 and R2 values in the monthly and yearly historical data files are
+# scaled by 100 ... should be multiplied by 0.01." Realtime files hold the true values.
+swr1:
+  description: Spectral wave data (r1)
+  realtime_extension: swr1
+  historical: true
+  file_format: spectrum
+  multiply_historical_by: 0.01
+  variables:
+    SWR1: {long_name: First directional Fourier magnitude (r1), units: "1", missing: 999}
+
+swr2:
+  description: Spectral wave data (r2)
+  realtime_extension: swr2
+  historical: true
+  file_format: spectrum
+  multiply_historical_by: 0.01
+  variables:
+    SWR2: {long_name: Second directional Fourier magnitude (r2), units: "1", missing: 999}
