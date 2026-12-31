@@ -1,12 +1,11 @@
 """Get NDBC observations from many files as one dataset.
 
 A request travels like this. ``historical()`` or ``realtime()`` lists the files
-to get, one row per file. Each file is downloaded (``download_ndbc_file.py``) and
-turned into a dataset (``read_ndbc_text.py``). The datasets are then joined
+to get, one row per file. Each file is downloaded and turned into
+a dataset (``ndbc_files.py``). The datasets are then joined
 along time for each station, and the stations are stacked.
 """
 
-import re
 import warnings
 from datetime import UTC, datetime
 from functools import cache
@@ -15,17 +14,14 @@ import pandas as pd
 import xarray as xr
 from tqdm.contrib.concurrent import thread_map
 
-from . import download_ndbc_file, settings
-from .read_ndbc_text import OBS_TYPES, read_observations
-from .station_table import as_station_ids, read_station_table
+from . import ndbc_files
+from .ndbc_files import read_observations
+from .settings import NDBC
+from .station_list import as_station_ids, read_station_table
 
 # Errors that mean "this file could not be used": network trouble, a missing
 # file, a damaged download, or text that is not NDBC observations
 UNUSABLE_FILE_ERRORS = (OSError, EOFError, ValueError)
-
-# A historical file name is a station ID, one letter for the data type, and
-# the year: 44013h2020.txt.gz
-HISTORICAL_FILE = r"(?P<file_name>(?P<station_id>\w+)[a-z](?P<year>\d{4})\.txt\.gz)"
 
 
 class RetrievalError(RuntimeError):
@@ -45,7 +41,7 @@ class RetrievalError(RuntimeError):
 def list_data_types() -> xr.Dataset:
     """List the data types xndbc can read.
 
-    The list comes from ``ndbc_variables.yaml``, which is part of the package,
+    The list comes from ``ndbc.yaml``, which is part of the package,
     so no download is needed. NDBC publishes some data types xndbc does not read.
 
     Returns
@@ -59,7 +55,7 @@ def list_data_types() -> xr.Dataset:
     >>> list_data_types().description.sel(data_type="swden").item()
     'Spectral wave density'
     """
-    df = pd.DataFrame.from_dict(OBS_TYPES, orient="index")
+    df = pd.DataFrame.from_dict(NDBC["data_types"], orient="index")
     df.index.name = "data_type"
     df["realtime"] = df["realtime_extension"].notna()
 
@@ -85,12 +81,16 @@ def list_historical_files(data_type: str) -> pd.DataFrame:
     >>> files = list_historical_files("stdmet")
     >>> files[files.station_id == "44013"].year
     """
-    folder = f"{settings.HISTORICAL_URL}/{data_type}/"
-    links = pd.Series(re.findall(r'href="([^"]+)"', download_ndbc_file.download_text(folder)))
+    folder = f"{NDBC['addresses']['historical']}/{data_type}/"
 
-    df = links.str.extract(HISTORICAL_FILE).dropna()
-    df["station_id"] = df["station_id"].str.lower()
-    df["year"] = df["year"].astype(int)
+    # The folder is a web page, with each file name between quotes
+    names = pd.Series(ndbc_files.download_text(folder).split('"'))
+    df = pd.DataFrame({"file_name": names[names.str.endswith(".txt.gz")]})
+
+    # 44013h2020.txt.gz is station 44013, one letter for the data type, and 2020
+    name = df["file_name"].str.removesuffix(".txt.gz")
+    df["station_id"] = name.str[:-5].str.lower()
+    df["year"] = name.str[-4:].astype(int)
     df["url"] = folder + df["file_name"]
 
     return df.drop_duplicates(subset=["station_id", "year"], keep="last")
@@ -134,7 +134,7 @@ def historical(
     >>> ds = historical("44013", start_time="2020-06", end_time="2020-08")
     >>> ds.WTMP.resample(time="D").mean()
     """
-    if not OBS_TYPES[data_type]["historical"]:
+    if not NDBC["data_types"][data_type]["historical"]:
         raise ValueError(f"NDBC has no historical {data_type!r} files. See list_data_types().")
 
     # NDBC keeps one historical file per station and year
@@ -187,14 +187,15 @@ def realtime(
     --------
     >>> realtime("44013").WVHT.plot()
     """
-    if "realtime_extension" not in OBS_TYPES[data_type]:
+    if "realtime_extension" not in NDBC["data_types"][data_type]:
         raise ValueError(f"NDBC has no realtime {data_type!r} files. See list_data_types().")
 
     # NDBC keeps one realtime file per station, with the ID in capitals
-    extension = OBS_TYPES[data_type]["realtime_extension"]
+    folder = NDBC["addresses"]["realtime"]
+    extension = NDBC["data_types"][data_type]["realtime_extension"]
 
     files = pd.DataFrame({"station_id": as_station_ids(stations)})
-    files["url"] = settings.REALTIME_URL + "/" + files["station_id"].str.upper() + "." + extension
+    files["url"] = folder + "/" + files["station_id"].str.upper() + "." + extension
 
     files["data_type"] = data_type
     files["category"] = "realtime"
@@ -221,7 +222,7 @@ def _download_one_file(file) -> dict:
         return {"status": "failed", "error": "NDBC lists no such file", "ds": None}
 
     try:
-        text = download_ndbc_file.download_text(file.url)
+        text = ndbc_files.download_text(file.url)
         ds = read_observations(text, data_type=file.data_type, category=file.category)
 
     except UNUSABLE_FILE_ERRORS as error:

@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import xarray as xr
 
-from xndbc.read_ndbc_text import read_observations
+from xndbc.ndbc_files import read_observations
 
 SAMPLES = Path(__file__).parent / "sample_data"
 sample = lambda name: (SAMPLES / name).read_text()
@@ -117,7 +117,7 @@ def test_text_columns_and_a_column_not_in_the_variable_table():
     assert data.SWD.item() == "SE"
     assert data.STEEPNESS.item() == ""
     assert data.OTHER.item() == 99
-    assert data.OTHER.attrs == {}  # units come from ndbc_variables.yaml only
+    assert data.OTHER.attrs == {}  # units come from ndbc.yaml only
 
 
 @pytest.mark.parametrize(

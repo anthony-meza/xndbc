@@ -45,7 +45,7 @@ How to interpret the observations
 NOAA marks a missing value with a number that depends on the column. A wind
 direction of 99 degrees is valid, while a wind speed of 99 is missing. xndbc
 replaces these codes with NaN. The code of every column, with its units, is
-listed in ``src/xndbc/ndbc_variables.yaml``. Older column names are changed to
+listed in ``src/xndbc/ndbc.yaml``. Older column names are changed to
 the current ones, so ``WD`` becomes ``WDIR`` and ``BAR`` becomes ``PRES``.
 
 When a file lists a time twice, each variable keeps its first value that is

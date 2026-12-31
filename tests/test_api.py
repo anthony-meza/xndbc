@@ -11,7 +11,7 @@ import pytest
 import xarray as xr
 
 import xndbc
-from xndbc import download_ndbc_file, observations, station_table
+from xndbc import ndbc_files, observations, station_list
 
 matplotlib.use("Agg")  # draw without opening a window
 
@@ -33,13 +33,13 @@ def sample_text(url):
 def noaa(monkeypatch):
     """Serve sample files, and let a test replace the server with its own function."""
     kept_for_the_session = [
-        station_table.read_station_table,
-        station_table.read_station_metadata,
+        station_list.read_station_table,
+        station_list.read_station_metadata,
         observations.list_historical_files,
     ]
     for function in kept_for_the_session:
         function.cache_clear()
-    serve = lambda function: monkeypatch.setattr(download_ndbc_file, "download_text", function)
+    serve = lambda function: monkeypatch.setattr(ndbc_files, "download_text", function)
     serve(sample_text)
     yield serve
     for function in kept_for_the_session:

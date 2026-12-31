@@ -1,44 +1,55 @@
-"""Turn the text of one NDBC observation file into a dataset.
+"""Download one NDBC file, and turn an observation file into a dataset.
 
-Nothing in this file uses the network: text goes in, a dataset comes out.
-
-NDBC publishes its data as whitespace-separated text. A file starts with a row
-of column names, then holds one row per observation. The date and time fill
-the first four or five columns. Most data types are plain tables with one row
-per time. Three are arranged differently, and each has its own reader below:
+An observation file starts with a row of column names, then holds one row per
+observation. The date and time fill the first four or five columns. Most data
+types are plain tables with one row per time. Three are arranged differently, and
+each has its own reader below:
 
 - wave spectra: a value for each frequency
 - ADCP data (``adcp``): depth, direction and speed for each depth bin
 - the expanded ADCP format (``adcp2``): one row per instrument and depth bin
 
-The facts are kept in two tables next to this file, so the code holds only the
-steps:
-
-- ``ndbc_variables.yaml``: each data type with its columns, units and
-  missing-value codes. A new column is added there.
-- ``ndbc_file_conventions.yaml``: the date columns, the text NDBC writes for a
-  missing value, and the dimensions.
-
 NDBC's description of the files: https://www.ndbc.noaa.gov/faq/measdes.shtml
 """
 
+import gzip
 from io import StringIO
 from pathlib import Path
+from urllib.request import urlopen
 
 import numpy as np
 import pandas as pd
+import pooch
 import xarray as xr
-import yaml
 
-# Data types with their columns, units and missing-value codes
-OBS_TYPES = yaml.safe_load(Path(__file__).with_name("ndbc_variables.yaml").read_text())
+from . import settings
+from .settings import NDBC
 
-# How NDBC writes dates and missing values
-CONVENTIONS = yaml.safe_load(Path(__file__).with_name("ndbc_file_conventions.yaml").read_text())
+pooch.get_logger().setLevel("WARNING")  # no message for every download
 
-DATE_COLUMNS = CONVENTIONS["date_columns"]
-TEXT_FOR_MISSING = CONVENTIONS["text_for_missing"]
-DIMENSIONS = CONVENTIONS["dimensions"]
+
+def download_text(url: str) -> str:
+    """Download one NDBC file and return its contents as text.
+
+    Historical files (``.gz``) do not change, so each is downloaded once and
+    kept in ``settings.SAVED_FILES_FOLDER``. Delete that folder to download them again.
+
+    Parameters
+    ----------
+    url : str
+        Address of the file.
+
+    Returns
+    -------
+    str
+        Contents of the file.
+    """
+    if url.endswith(".gz"):
+        saved_copy = pooch.retrieve(url=url, known_hash=None, path=settings.SAVED_FILES_FOLDER)
+        return gzip.decompress(Path(saved_copy).read_bytes()).decode()
+
+    with urlopen(url, timeout=30) as response:
+        return response.read().decode()
 
 
 def _read_table(rows, date_names, names, data_type) -> pd.DataFrame:
@@ -61,7 +72,7 @@ def _read_table(rows, date_names, names, data_type) -> pd.DataFrame:
         One row per observation, with a ``time`` column in place of the date
         and time columns.
     """
-    variables = OBS_TYPES[data_type]["variables"]
+    variables = NDBC["data_types"][data_type]["variables"]
     types = {n: str if variables.get(n, {}).get("text") else float for n in names}
 
     # A row that stops early gets missing values
@@ -69,14 +80,14 @@ def _read_table(rows, date_names, names, data_type) -> pd.DataFrame:
         StringIO("\n".join(rows)),
         sep=r"\s+",
         names=date_names + names,
-        na_values=TEXT_FOR_MISSING,
+        na_values=NDBC["text_for_missing"],
         keep_default_na=False,
         dtype=types,
         index_col=False,
     )
 
     # Files before 1999 write the year with two digits (for example 44007h1982)
-    date = df[date_names].rename(columns=DATE_COLUMNS)
+    date = df[date_names].rename(columns=NDBC["date_columns"])
     date.loc[date["year"] < 100, "year"] += 1900
 
     # Files without minutes are on the hour
@@ -125,7 +136,7 @@ def _read_spectrum(rows, date_names, names, data_type, category) -> pd.DataFrame
     # Realtime: "0.52 (0.033)" is a value and its frequency
     separation = [n for n in names if n == "SEP_FREQ"]
 
-    rows = pd.Series(rows).str.replace(r"[()]", " ", regex=True)
+    rows = pd.Series(rows).str.replace("(", " ").str.replace(")", " ")
     values_per_row = rows.str.split().str.len().max() - len(date_names) - len(separation)
 
     pairs = range(1, values_per_row // 2 + 1)
@@ -162,7 +173,7 @@ def _read_adcp(rows, date_names, data_type) -> pd.DataFrame:
     pandas.DataFrame
         Columns ``time``, ``depth_bin``, ``DEP``, ``DIR`` and ``SPD``.
     """
-    fields = list(OBS_TYPES[data_type]["variables"])
+    fields = list(NDBC["data_types"][data_type]["variables"])
     values_per_row = pd.Series(rows).str.split().str.len().max() - len(date_names)
 
     bins = range(1, values_per_row // len(fields) + 1)
@@ -199,16 +210,17 @@ def _read_adcp2(rows, date_names, names, data_type) -> pd.DataFrame:
         One row per depth bin, with the position of its profile in
         ``PROFILE_LATITUDE``, ``PROFILE_LONGITUDE`` and ``PROFILE_STATUS``.
     """
-    position_row = (
-        r"LATITUDE:\s*(?P<PROFILE_LATITUDE>\S+)\s+"
-        r"LONGITUDE:\s*(?P<PROFILE_LONGITUDE>\S+)\s+"
-        r"PROFILE_STATUS:\s*(?P<PROFILE_STATUS>\S+)"
-    )
-
-    # Copy each profile's position down onto the rows of its depth bins
     rows = pd.Series(rows)
     is_bin_row = ~rows.str.contains("LATITUDE:")
-    position = rows.str.extract(position_row).ffill()[is_bin_row]
+
+    # Take the word after each label
+    position = pd.DataFrame()
+    for label in ["LATITUDE", "LONGITUDE", "STATUS"]:
+        after_label = rows.str.partition(f"{label}:")[2]
+        position[f"PROFILE_{label}"] = after_label.str.split().str[0]
+
+    # Copy each profile's position down onto the rows of its depth bins
+    position = position.ffill()[is_bin_row]
     position = position.apply(pd.to_numeric, errors="coerce").reset_index(drop=True)
 
     df = _read_table(rows[is_bin_row], date_names, names, data_type)
@@ -242,7 +254,7 @@ def read_observations(text: str, data_type: str, category: str) -> xr.Dataset:
     >>> read_observations(text, data_type="stdmet", category="historical").WSPD.item()
     5.0
     """
-    details = OBS_TYPES[data_type]
+    details = NDBC["data_types"][data_type]
     variables = details["variables"]
     old_names = details.get("old_names", {})
 
@@ -263,8 +275,8 @@ def read_observations(text: str, data_type: str, category: str) -> xr.Dataset:
 
     # Extract column names
     column_names = header[0]
-    date_names = [n for n in column_names if n in DATE_COLUMNS]
-    names = [n.upper() for n in column_names if n not in DATE_COLUMNS]
+    date_names = [n for n in column_names if n in NDBC["date_columns"]]
+    names = [n.upper() for n in column_names if n not in NDBC["date_columns"]]
     names = [old_names.get(n, n) for n in names]
 
     # Read the rows the way NDBC arranges this data type
@@ -291,7 +303,7 @@ def read_observations(text: str, data_type: str, category: str) -> xr.Dataset:
     # Some files list a time twice, once with missing values and once with
     # measurements (for example 41001c1996). Keep the first value of each
     # variable that is not missing.
-    dimensions = [n for n in DIMENSIONS if n in df]
+    dimensions = [n for n in NDBC["dimensions"] if n in df]
     df = df.groupby(dimensions).first()
 
     # Convert to xarray
@@ -302,7 +314,7 @@ def read_observations(text: str, data_type: str, category: str) -> xr.Dataset:
     if category == "historical" and "multiply_historical_by" in details:
         ds = ds * details["multiply_historical_by"]
 
-    # Attach names and units from ndbc_variables.yaml
+    # Attach names and units from ndbc.yaml
     for n in ds.data_vars:
         facts = variables.get(n, {})
 
@@ -316,6 +328,6 @@ def read_observations(text: str, data_type: str, category: str) -> xr.Dataset:
         ds[n].attrs = {k: facts[k] for k in ("long_name", "units") if k in facts}
 
     for n in ds.coords:
-        ds[n].attrs = DIMENSIONS[n]
+        ds[n].attrs = NDBC["dimensions"][n]
 
     return ds

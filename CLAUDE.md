@@ -33,7 +33,7 @@ hand-rolled code nor engineering machinery.
 
 ## Layout
 
-Follow this model, which is the header reader in `read_ndbc_text.py`:
+Follow this model, which is the header reader in `ndbc_files.py`:
 
 ```python
 # Separate headers and observations
@@ -69,8 +69,9 @@ names = [n.upper() for n in header[0] if n not in DATE_COLUMNS]
 - Short helpers come near the top of a file, and the long function that uses
   them comes last.
 - Imports at the top of the file, never inside a function.
-- f-strings, keyword arguments, named columns and named regex groups. Do not
-  rely on position.
+- f-strings, keyword arguments and named columns.
+- Plain text steps (`split`, `partition`, `removesuffix`) instead of regular
+  expressions. Show an example of the text in a comment beside them.
 - `@cache` for results kept for the session.
 - NumPy-style docstrings with Parameters and Returns on every function that
   takes arguments, public or private. Do not shorten them to save lines.
@@ -80,10 +81,11 @@ names = [n.upper() for n in header[0] if n not in DATE_COLUMNS]
 ## Where things are
 
 - `__init__.py` is the table of contents. Keep its list of files current.
-- One file per thing a user knows: `station_table.py` (stations),
-  `observations.py` (historical and realtime), `read_ndbc_text.py` (one file's
-  text to a dataset, no network), `download_ndbc_file.py` (download),
-  `settings.py` (NDBC's addresses, saved-files folder), `accessor.py` (`ds.ndbc`).
+- One file per question a reader has: `station_list.py` (which stations exist),
+  `observations.py` (historical and realtime), `ndbc_files.py` (download one file
+  and turn it into a dataset), `ndbc.yaml` (what NDBC says about its data).
+- `settings.py` loads `ndbc.yaml` and sets the saved-files folder. `accessor.py`
+  holds `ds.ndbc`.
 - A function used from another file has no underscore. A file never calls
   another file's underscore names.
 - Do not keep a file layout out of habit. If a file does two jobs, split it.
@@ -95,19 +97,19 @@ names = [n.upper() for n in header[0] if n not in DATE_COLUMNS]
   are written (two-digit years, `HH`) names an example file. Do not repair
   values NDBC's pages do not describe (`####`, impossible dates): the file is
   reported as failed.
-- Do not find things by position or by guessing: no `[-1]`, no pairing by
-  order, no sniffing the text to learn what the caller already knows.
+- Do not guess: no pairing by order, no sniffing the text to learn what the
+  caller already knows. Use position only where NDBC's format fixes it, such as
+  the year at the end of a file name.
 - You decide. Do not hand the user a list of open issues; choose, do it, and
   say what you chose and why in one line each.
 
 - Read NDBC's text files only. Do not use NDBC's NetCDF or THREDDS copies, as a
   source or as a test.
-- Units, names and missing-value codes live in `src/xndbc/ndbc_variables.yaml`,
-  one line per variable, so each can be checked against NDBC's pages.
-- Facts about NDBC's files (column names, date columns, text for missing values,
-  dimensions, station table fields) live in
-  `src/xndbc/ndbc_file_conventions.yaml`. Python holds the steps, the YAML
-  files hold the facts. Addresses and text patterns stay in Python.
+- Every fact about NDBC lives in `src/xndbc/ndbc.yaml`: addresses, date columns,
+  text for missing values, dimensions, station fields, and each data type's
+  variables. Python holds the steps.
+- Units, names and missing-value codes take one line per variable, so each can be
+  checked against NDBC's pages.
 
 ## Reporting a change
 
@@ -115,7 +117,7 @@ names = [n.upper() for n in header[0] if n not in DATE_COLUMNS]
 - Verify against real NDBC files, then say plainly what passed and what was
   not run.
 - Report size as one picture for the whole source: code lines, tokens, decision
-  points and longest function. Docstrings, comments and the variable table in
-  `ndbc_variables.yaml` do not count toward code size. Do not report a
+  points and longest function. Docstrings, comments and the facts in
+  `ndbc.yaml` do not count toward code size. Do not report a
   documentation cut as a code cut.
 - Do not commit unless asked.
