@@ -82,7 +82,7 @@ names = [n.upper() for n in header[0] if n not in DATE_COLUMNS]
 
 - `__init__.py` is the table of contents. Keep its list of files current.
 - One file per question a reader has: `stations.py` (which stations exist),
-  `observations.py` (historical and realtime), `ndbc_files.py` (download one file
+  `observations.py` (historical or realtime observations), `ndbc_files.py` (download one file
   and turn it into a dataset), `ndbc.yaml` (what NDBC says about its data).
 - `settings.py` loads `ndbc.yaml` and sets the saved-files folder. `accessor.py`
   holds `ds.ndbc`.
@@ -107,10 +107,10 @@ names = [n.upper() for n in header[0] if n not in DATE_COLUMNS]
 - Read NDBC's text files only. Do not use NDBC's NetCDF or THREDDS copies, as a
   source or as a test.
 - Every fact about NDBC lives in `src/xndbc/ndbc.yaml`: addresses, date columns,
-  text for missing values, dimensions, station fields, and each data type's
-  variables. Python holds the steps.
-- Units, names and missing-value codes take one line per variable, so each can be
-  checked against NDBC's pages.
+  text for missing values, dimensions, station fields, data types and variables.
+  Python holds the steps.
+- Each variable is listed once. Where a data type uses the name differently, only
+  the difference is written, under that data type's name.
 
 ## Reporting a change
 

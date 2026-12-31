@@ -1,7 +1,5 @@
 """The ``ds.ndbc`` tools: the station map and the download report."""
 
-import json
-
 import cartopy.crs as ccrs
 import matplotlib.pyplot as plt
 import pandas as pd
@@ -14,6 +12,7 @@ class NDBCAccessor:
 
     def __init__(self, ds):
         self.ds = ds
+        self.files = None  # filled in by observations()
 
     def report(self) -> pd.DataFrame:
         """Return what happened to each file requested for this dataset.
@@ -22,11 +21,14 @@ class NDBCAccessor:
         -------
         pandas.DataFrame
             One row per requested file with ``station_id``, ``year`` (historical
-            files only), ``url``, ``data_type``, ``category`` ("historical" or
-            "realtime"), ``status`` and ``error``. The report survives
-            selections and saving to NetCDF.
+            files only), ``url``, ``data_type``, ``mode`` ("historical" or
+            "realtime"), ``status`` ("success", "no link" when NDBC has no file, or
+            "failed") and ``error``. Only the dataset returned by
+            ``observations()`` has a report, not selections made from it.
         """
-        return pd.DataFrame(json.loads(self.ds.attrs["ndbc_report"]))
+        if self.files is None:
+            raise ValueError("Only the dataset returned by xndbc.observations() has a report")
+        return self.files
 
     def plot_stations(self, ax=None):
         """Plot the station positions on a map with coastlines.

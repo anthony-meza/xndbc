@@ -14,10 +14,12 @@ def test_live_discovery():
 
 
 def test_live_historical_and_realtime():
-    historical = xndbc.historical("44013", start_time="2020", end_time="2020", progress=False)
+    historical = xndbc.observations(
+        "44013", data_type="stdmet", start_time="2020", end_time="2020", progress=False
+    )
     assert historical.sizes["time"] > 366
     assert historical.WTMP.attrs["units"] == "degC"
-    realtime = xndbc.realtime("44013", progress=False)
+    realtime = xndbc.observations("44013", data_type="stdmet", mode="realtime", progress=False)
     assert realtime.sizes["time"] > 0
     assert realtime.ndbc.report().status.item() == "success"
 
@@ -27,27 +29,28 @@ def test_live_historical_and_realtime():
     [("adcp", "41051", 2013, "depth_bin"), ("swden", "41018", 1996, "frequency")],
 )
 def test_live_spectra_and_adcp(data_type, station, year, dimension):
-    data = xndbc.historical(
+    data = xndbc.observations(
         station, start_time=year, end_time=year, data_type=data_type, progress=False
     )
     assert data.sizes[dimension] > 1
 
 
 def test_live_realtime_spectra():
-    data = xndbc.realtime("44013", data_type="swden", progress=False)
+    data = xndbc.observations("44013", mode="realtime", data_type="swden", progress=False)
     assert data.sizes["frequency"] > 1
 
 
 @pytest.mark.parametrize("data_type", ["swr1", "swr2"])
 def test_live_historical_fourier_magnitudes(data_type):
-    data = xndbc.historical(
+    data = xndbc.observations(
         "44013", start_time="2020", end_time="2020", data_type=data_type, progress=False
     )
-    assert 0 < data[data_type.upper()].max() <= 1
+    assert 1 < data[data_type.upper()].max() <= 100
+    assert data[data_type.upper()].attrs["units"] == "%"
 
 
 def test_live_adcp2():
-    data = xndbc.historical(
+    data = xndbc.observations(
         "41008", start_time="2010", end_time="2010", data_type="adcp2", progress=False
     )
     assert data.sizes["instrument"] >= 1

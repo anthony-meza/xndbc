@@ -52,7 +52,7 @@ def download_text(url: str) -> str:
         return response.read().decode()
 
 
-def _read_table(rows, date_names, names, data_type) -> pd.DataFrame:
+def _read_table(rows, date_names, names) -> pd.DataFrame:
     """Read observation rows into a table with one row per time.
 
     Parameters
@@ -63,8 +63,6 @@ def _read_table(rows, date_names, names, data_type) -> pd.DataFrame:
         Header names of the date and time columns.
     names : list of str
         Names of the other columns.
-    data_type : str
-        Data type, for example ``"stdmet"``.
 
     Returns
     -------
@@ -72,7 +70,7 @@ def _read_table(rows, date_names, names, data_type) -> pd.DataFrame:
         One row per observation, with a ``time`` column in place of the date
         and time columns.
     """
-    variables = NDBC["data_types"][data_type]["variables"]
+    variables = NDBC["variables"]
     types = {n: str if variables.get(n, {}).get("text") else float for n in names}
 
     # A row that stops early gets missing values
@@ -96,7 +94,7 @@ def _read_table(rows, date_names, names, data_type) -> pd.DataFrame:
     return df.drop(columns=date_names).join(time)
 
 
-def _read_spectrum(rows, date_names, names, data_type, category) -> pd.DataFrame:
+def _read_spectrum(rows, date_names, names, data_type, mode) -> pd.DataFrame:
     """Read wave spectra into one row per time and frequency.
 
     Historical files have one column per frequency. Realtime files pair each
@@ -116,7 +114,7 @@ def _read_spectrum(rows, date_names, names, data_type, category) -> pd.DataFrame
         frequencies in Hz.
     data_type : str
         Data type, for example ``"swden"``. Its capitals name the variable.
-    category : {"historical", "realtime"}
+    mode : {"historical", "realtime"}
         Which of NDBC's two kinds of file this is.
 
     Returns
@@ -127,8 +125,8 @@ def _read_spectrum(rows, date_names, names, data_type, category) -> pd.DataFrame
     """
     spectrum = data_type.upper()
 
-    if category == "historical":
-        df = _read_table(rows, date_names, names, data_type)
+    if mode == "historical":
+        df = _read_table(rows, date_names, names)
         df = df.melt(id_vars="time", var_name="frequency", value_name=spectrum)
 
         return df.astype({"frequency": float})
@@ -143,7 +141,7 @@ def _read_spectrum(rows, date_names, names, data_type, category) -> pd.DataFrame
     names = [f"{field}_{pair}" for pair in pairs for field in (spectrum, "frequency")]
 
     # One row per pair. The row number keeps apart two rows with the same time.
-    df = _read_table(rows, date_names, separation + names, data_type)
+    df = _read_table(rows, date_names, separation + names)
     df = df.rename_axis("row").reset_index()
     df = pd.wide_to_long(
         df, stubnames=[spectrum, "frequency"], i=["row", "time"] + separation, j="pair", sep="_"
@@ -152,7 +150,7 @@ def _read_spectrum(rows, date_names, names, data_type, category) -> pd.DataFrame
     return df.reset_index().drop(columns=["row", "pair"]).dropna(subset="frequency")
 
 
-def _read_adcp(rows, date_names, data_type) -> pd.DataFrame:
+def _read_adcp(rows, date_names) -> pd.DataFrame:
     """Read ADCP data into one row per time and depth bin.
 
     NDBC's header for these files is "DEP01 DIR01 SPD01 DEP02 DIR02 SPD02 ...".
@@ -165,29 +163,27 @@ def _read_adcp(rows, date_names, data_type) -> pd.DataFrame:
         Observation rows of the file.
     date_names : list of str
         Header names of the date and time columns.
-    data_type : str
-        Data type, ``"adcp"``.
 
     Returns
     -------
     pandas.DataFrame
         Columns ``time``, ``depth_bin``, ``DEP``, ``DIR`` and ``SPD``.
     """
-    fields = list(NDBC["data_types"][data_type]["variables"])
+    fields = ["DEP", "DIR", "SPD"]
     values_per_row = pd.Series(rows).str.split().str.len().max() - len(date_names)
 
     bins = range(1, values_per_row // len(fields) + 1)
     names = [f"{field}{depth_bin:02d}" for depth_bin in bins for field in fields]
 
     # One row per depth bin. The row number keeps apart two rows with the same time.
-    df = _read_table(rows, date_names, names, data_type)
+    df = _read_table(rows, date_names, names)
     df = df.rename_axis("row").reset_index()
     df = pd.wide_to_long(df, stubnames=fields, i=["row", "time"], j="depth_bin")
 
     return df.dropna(how="all").reset_index().drop(columns="row")
 
 
-def _read_adcp2(rows, date_names, names, data_type) -> pd.DataFrame:
+def _read_adcp2(rows, date_names, names) -> pd.DataFrame:
     """Read the expanded ADCP format: one row per time, instrument and depth bin.
 
     Each profile opens with a row that gives its position, like
@@ -201,8 +197,6 @@ def _read_adcp2(rows, date_names, names, data_type) -> pd.DataFrame:
         Header names of the date and time columns.
     names : list of str
         Header names of the other columns.
-    data_type : str
-        Data type, ``"adcp2"``.
 
     Returns
     -------
@@ -219,18 +213,16 @@ def _read_adcp2(rows, date_names, names, data_type) -> pd.DataFrame:
         position = position.str.replace(label, " ")
 
     position_names = ["PROFILE_LATITUDE", "PROFILE_LONGITUDE", "PROFILE_STATUS"]
-    position = _read_table(
-        position, date_names, ["instrument", "depth_bin"] + position_names, data_type
-    )
+    position = _read_table(position, date_names, ["instrument", "depth_bin"] + position_names)
 
     # Give each depth bin the position of its profile
-    df = _read_table(rows[~is_position_row], date_names, names, data_type)
+    df = _read_table(rows[~is_position_row], date_names, names)
     df = df.merge(position.drop(columns="depth_bin"), how="left", on=["time", "instrument"])
 
     return df.astype({"instrument": int, "depth_bin": int})
 
 
-def read_observations(text: str, data_type: str, category: str) -> xr.Dataset:
+def read_observations(text: str, data_type: str, mode: str) -> xr.Dataset:
     """Turn the text of one NDBC observation file into a dataset.
 
     Parameters
@@ -239,7 +231,7 @@ def read_observations(text: str, data_type: str, category: str) -> xr.Dataset:
         Contents of one file.
     data_type : str
         Data type, for example ``"stdmet"``.
-    category : {"historical", "realtime"}
+    mode : {"historical", "realtime"}
         Which of NDBC's two kinds of file this is.
 
     Returns
@@ -252,12 +244,15 @@ def read_observations(text: str, data_type: str, category: str) -> xr.Dataset:
     Examples
     --------
     >>> text = "#YY MM DD hh mm WSPD\\n2020 01 01 00 00 5.0"
-    >>> read_observations(text, data_type="stdmet", category="historical").WSPD.item()
+    >>> read_observations(text, data_type="stdmet", mode="historical").WSPD.item()
     5.0
     """
-    details = NDBC["data_types"][data_type]
-    variables = details["variables"]
-    old_names = details.get("old_names", {})
+    # An entry for this data type or mode replaces the usual one
+    variables = {
+        n: facts | facts.get(data_type, {}) | facts.get(mode, {})
+        for n, facts in NDBC["variables"].items()
+    }
+    old_names = NDBC["old_names"].get(data_type, {})
 
     # Separate headers and observations
     header, rows = [], []
@@ -281,19 +276,17 @@ def read_observations(text: str, data_type: str, category: str) -> xr.Dataset:
     names = [old_names.get(n, n) for n in names]
 
     # Read the rows the way NDBC arranges this data type
-    file_format = details["file_format"]
+    if NDBC["data_types"][data_type].get("spectrum"):
+        df = _read_spectrum(rows, date_names, names, data_type, mode)
 
-    if file_format == "spectrum":
-        df = _read_spectrum(rows, date_names, names, data_type, category)
+    elif data_type == "adcp":
+        df = _read_adcp(rows, date_names)
 
-    elif file_format == "adcp":
-        df = _read_adcp(rows, date_names, data_type)
-
-    elif file_format == "adcp2":
-        df = _read_adcp2(rows, date_names, names, data_type)
+    elif data_type == "adcp2":
+        df = _read_adcp2(rows, date_names, names)
 
     else:
-        df = _read_table(rows, date_names, names, data_type)
+        df = _read_table(rows, date_names, names)
 
     # Replace missing-value codes. NDBC: "a variable number of 9's are used to
     # denote missing data in the Historical files, depending on the data type".
@@ -309,11 +302,6 @@ def read_observations(text: str, data_type: str, category: str) -> xr.Dataset:
 
     # Convert to xarray
     ds = df.to_xarray()
-
-    # NDBC: "The R1 and R2 values in the monthly and yearly historical data
-    # files are scaled by 100 ... should be multiplied by 0.01."
-    if category == "historical" and "multiply_historical_by" in details:
-        ds = ds * details["multiply_historical_by"]
 
     # Attach names and units from ndbc.yaml
     for n in ds.data_vars:

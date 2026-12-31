@@ -120,6 +120,15 @@ def read_station_table() -> xr.Dataset:
     df = df.replace(r"<[^>]+>", " ", regex=True)
     df = df.map(lambda text: " ".join(unescape(text).split()))
 
+    # The table gives each owner as a code, such as N. NDBC lists the names separately.
+    text = ndbc_files.download_text(NDBC["addresses"]["station_owners"])
+    owners = pd.read_csv(
+        StringIO(text), sep="|", skiprows=2, names=["code", "name", "country"], dtype=str,
+        keep_default_na=False,
+    )
+    owners = owners.apply(lambda column: column.str.strip()).set_index("code")["name"]
+    df["owner"] = df["owner"].map(owners).fillna(df["owner"])
+
     df["latitude"] = latitude
     df["longitude"] = longitude
 

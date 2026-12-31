@@ -20,10 +20,15 @@ Download 30 years of observations at 11 buoys and fit a trend at each site.
    import matplotlib.pyplot as plt
    import xndbc
 
-   buoys = "46041 46050 46022 46026 46011 46025 42002 44007 41009 44025 44013".split()
-   data = xndbc.historical(buoys, start_time="1995", end_time="2024", errors="raise")
+   buoys = [
+       "46041", "46050", "46022", "46026", "46011", "46025",
+       "42002", "44007", "41009", "44025", "44013",
+   ]
+   data = xndbc.observations(
+       buoys, data_type="stdmet", start_time="1995", end_time="2024", errors="raise"
+   )
 
-   daily = data.WTMP.sel(time=slice("1995", "2024")).resample(time="D").mean()
+   daily = data.WTMP.resample(time="D").mean()
    months = daily.resample(time="MS")
    sst = months.mean().where(months.count() >= 20)
 

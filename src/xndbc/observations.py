@@ -1,15 +1,16 @@
 """Get NDBC observations from many files as one dataset.
 
-A request travels like this. ``historical()`` or ``realtime()`` lists the files
-to get, one row per file. Each file is downloaded and turned into
-a dataset (``ndbc_files.py``). The datasets are then joined
-along time for each station, and the stations are stacked.
+A request travels like this. ``observations()`` lists the files to get, one row
+per file. Each file is downloaded and turned into a dataset (``ndbc_files.py``).
+The datasets are then joined along time for each station, and the stations are
+stacked.
 """
 
 import warnings
 from datetime import UTC, datetime
 from functools import cache
 
+import numpy as np
 import pandas as pd
 import xarray as xr
 from tqdm.contrib.concurrent import thread_map
@@ -38,7 +39,7 @@ class RetrievalError(RuntimeError):
         self.report = report
 
 
-def list_data_types() -> xr.Dataset:
+def list_data_types() -> pd.DataFrame:
     """List the data types xndbc can read.
 
     The list comes from ``ndbc.yaml``, which is part of the package,
@@ -46,166 +47,68 @@ def list_data_types() -> xr.Dataset:
 
     Returns
     -------
-    xarray.Dataset
-        Dataset by ``data_type`` with a ``description`` and the flags ``historical``
-        and ``realtime``, which say whether NDBC publishes such files.
+    pandas.DataFrame
+        One row per data type, with its ``description`` and whether NDBC publishes
+        ``historical`` and ``realtime`` files of it.
 
     Examples
     --------
-    >>> list_data_types().description.sel(data_type="swden").item()
-    'Spectral wave density'
+    >>> list_data_types()
     """
-    df = pd.DataFrame.from_dict(NDBC["data_types"], orient="index")
+    df = pd.DataFrame(NDBC["data_types"]).T
     df.index.name = "data_type"
-    df["historical"] = df["historical_letter"].notna()
-    df["realtime"] = df["realtime_extension"].notna()
+    df["historical"] = df["file_letter"].notna()
+    df["realtime"] = df["realtime_ending"].notna()
 
-    return df[["description", "historical", "realtime"]].to_xarray()
+    return df[["description", "historical", "realtime"]]
 
 
 @cache
-def list_historical_files(data_type: str) -> pd.DataFrame:
-    """List NDBC's historical files for one data type.
+def _list_files(data_type: str, mode: str) -> pd.DataFrame:
+    """List the files NDBC has for one data type.
 
     Parameters
     ----------
     data_type : str
-        Data type from ``list_data_types()`` that has historical files.
+        Data type from ``list_data_types()``.
+    mode : {"historical", "realtime"}
+        Which of NDBC's two kinds of file to list, as in ``observations()``.
 
     Returns
     -------
     pandas.DataFrame
-        One row per file with ``file_name``, ``station_id``, ``year`` and ``url``.
-
-    Examples
-    --------
-    >>> files = list_historical_files("stdmet")
-    >>> files[files.station_id == "44013"].year
+        One row per file with ``station_id`` and ``url``. Historical files also
+        have a ``year``.
     """
-    folder = f"{NDBC['addresses']['historical']}/{data_type}/"
-    letter = NDBC["data_types"][data_type]["historical_letter"]
+    details = NDBC["data_types"][data_type]
+    published = {"historical": "file_letter" in details, "realtime": "realtime_ending" in details}
+
+    if not published[mode]:
+        raise ValueError(f"NDBC has no {mode} {data_type!r} files. See list_data_types().")
+
+    if mode == "historical":
+        folder = f"{NDBC['addresses']['historical']}/{data_type}/"
+        ending = ".txt.gz"
+    else:
+        folder = f"{NDBC['addresses']['realtime']}/"
+        ending = "." + details["realtime_ending"]
 
     # The folder is a web page, with each file name between quotes
     names = pd.Series(ndbc_files.download_text(folder).split('"'))
-    df = pd.DataFrame({"file_name": names[names.str.endswith(".txt.gz")]})
+    names = names[names.str.endswith(ending)]
+    df = pd.DataFrame({"station_id": names.str.removesuffix(ending), "url": folder + names})
 
-    # Cut each name at the data type's letter: 44013h2020 becomes 44013 and 2020
-    name = df["file_name"].str.removesuffix(".txt.gz")
-    df[["station_id", "year"]] = name.str.rsplit(letter, n=1, expand=True)
+    if mode == "historical":
+        # Cut each name at the data type's letter: 44013h2020 becomes 44013 and 2020
+        pieces = df["station_id"].str.rsplit(details["file_letter"], n=1, expand=True)
+        df[["station_id", "year"]] = pieces
+
+        # Some years of wave data have a second file, marked b: 41002w2007 and 41002wb2007
+        df["year"] = df["year"].str.removeprefix("b").astype(int)
+
     df["station_id"] = df["station_id"].str.lower()
 
-    # Some years of wave data have a second file, marked b: 41002w2007 and 41002wb2007
-    df["year"] = df["year"].str.removeprefix("b").astype(int)
-    df["url"] = folder + df["file_name"]
-
     return df
-
-
-def historical(
-    stations, *, start_time, end_time, data_type="stdmet", errors="warn", progress=True,
-    max_workers=6,
-) -> xr.Dataset:
-    """Get historical observations between two times.
-
-    Parameters
-    ----------
-    stations : str, list of str, xarray.DataArray or xarray.Dataset
-        Station ID or IDs, or a dataset from ``stations()``.
-    start_time : str
-        First time wanted, such as ``"2019-06-15"`` or ``"2019"``.
-    end_time : str
-        Last time wanted. ``"2020"`` includes all of 2020.
-    data_type : str
-        Data type from ``list_data_types()``.
-    errors : {"warn", "raise"}
-        ``"warn"`` returns the files that were read and warns about the
-        rest. ``"raise"`` raises unless every file was read.
-    progress : bool
-        Show a progress bar.
-    max_workers : int
-        Number of files to download at the same time.
-
-    Returns
-    -------
-    xarray.Dataset
-        Dataset by ``station_id`` and ``time`` (UTC) at the original sampling
-        times. Spectra add ``frequency`` and ADCP data add ``depth_bin``.
-        Stations share one time axis, so a station has NaN at times when only
-        other stations reported. Each file is downloaded once and kept on disk.
-        ``ds.ndbc.report()`` lists what happened to each file.
-
-    Examples
-    --------
-    >>> ds = historical("44013", start_time="2020-06", end_time="2020-08")
-    >>> ds.WTMP.resample(time="D").mean()
-    """
-    if "historical_letter" not in NDBC["data_types"][data_type]:
-        raise ValueError(f"NDBC has no historical {data_type!r} files. See list_data_types().")
-
-    # NDBC keeps historical files by station and year
-    first_year = pd.Timestamp(str(start_time)).year
-    last_year = pd.Timestamp(str(end_time)).year
-
-    files = pd.MultiIndex.from_product(
-        [as_station_ids(stations), range(first_year, last_year + 1)],
-        names=["station_id", "year"],
-    ).to_frame(index=False)
-
-    # Look up each file's address. A file NDBC does not list gets an empty url.
-    listing = list_historical_files(data_type)[["station_id", "year", "url"]]
-    files = files.merge(listing, how="left", on=["station_id", "year"])
-    files["url"] = files["url"].fillna("")
-
-    files["data_type"] = data_type
-    files["category"] = "historical"
-
-    ds = _download_files(files, errors=errors, progress=progress, max_workers=max_workers)
-
-    return ds.sel(time=slice(str(start_time), str(end_time)))
-
-
-def realtime(
-    stations, *, data_type="stdmet", errors="warn", progress=True, max_workers=6
-) -> xr.Dataset:
-    """Get the most recent observations, about the last 45 days.
-
-    Parameters
-    ----------
-    stations : str, list of str, xarray.DataArray or xarray.Dataset
-        Station ID or IDs, or a dataset from ``stations()``.
-    data_type : str
-        Data type from ``list_data_types()`` that has realtime files.
-    errors : {"warn", "raise"}
-        As in ``historical()``.
-    progress : bool
-        Show a progress bar.
-    max_workers : int
-        Number of files to download at the same time.
-
-    Returns
-    -------
-    xarray.Dataset
-        Dataset with the same form as ``historical()``. Realtime values have
-        had less quality control than historical ones.
-
-    Examples
-    --------
-    >>> realtime("44013").WVHT.plot()
-    """
-    if "realtime_extension" not in NDBC["data_types"][data_type]:
-        raise ValueError(f"NDBC has no realtime {data_type!r} files. See list_data_types().")
-
-    # NDBC keeps one realtime file per station, with the ID in capitals
-    folder = NDBC["addresses"]["realtime"]
-    extension = NDBC["data_types"][data_type]["realtime_extension"]
-
-    files = pd.DataFrame({"station_id": as_station_ids(stations)})
-    files["url"] = folder + "/" + files["station_id"].str.upper() + "." + extension
-
-    files["data_type"] = data_type
-    files["category"] = "realtime"
-
-    return _download_files(files, errors=errors, progress=progress, max_workers=max_workers)
 
 
 def _download_one_file(file) -> dict:
@@ -215,35 +118,39 @@ def _download_one_file(file) -> dict:
     ----------
     file : row of the table of requested files
         Has ``url`` ("" when NDBC lists no such file), ``data_type`` and
-        ``category`` ("historical" or "realtime").
+        ``mode`` ("historical" or "realtime").
 
     Returns
     -------
     dict
-        ``status`` ("success" or "failed"), ``error`` (the reason, or "") and
+        ``status`` ("success", "no link" or "failed"), ``error`` (the reason, or "") and
         ``ds`` (the dataset, or None).
     """
     if not file.url:
-        return {"status": "failed", "error": "NDBC lists no such file", "ds": None}
+        return {"status": "no link", "error": "No NDBC link found", "ds": None}
 
     try:
         text = ndbc_files.download_text(file.url)
-        ds = read_observations(text, data_type=file.data_type, category=file.category)
+        ds = read_observations(text, data_type=file.data_type, mode=file.mode)
 
     except UNUSABLE_FILE_ERRORS as error:
         return {"status": "failed", "error": f"{type(error).__name__}: {error}", "ds": None}
 
+    # Note the file each time came from
+    links = np.full(ds.sizes["time"], file.url, dtype=object)
+    ds = ds.assign_coords(data_link=("time", links))
+
     return {"status": "success", "error": "", "ds": ds}
 
 
-def _download_files(files, errors, progress, max_workers) -> xr.Dataset:
+def _download_files(files, errors, progress, max_workers) -> tuple[xr.Dataset, pd.DataFrame]:
     """Download and read every requested file, then join them into one dataset.
 
     Parameters
     ----------
     files : pandas.DataFrame
         One row per file with ``station_id``, ``url`` ("" when NDBC lists no
-        such file), ``data_type`` and ``category`` ("historical" or
+        such file), ``data_type`` and ``mode`` ("historical" or
         "realtime"). Historical requests also have ``year``.
     errors : {"warn", "raise"}
         ``"warn"`` returns the files that were read and warns about the rest.
@@ -255,9 +162,11 @@ def _download_files(files, errors, progress, max_workers) -> xr.Dataset:
 
     Returns
     -------
-    xarray.Dataset
+    ds : xarray.Dataset
         Dataset by ``station_id`` and ``time``, with station positions and
-        names as coordinates and the download report in its attributes.
+        names as coordinates.
+    report : pandas.DataFrame
+        What happened to each file, one row per file.
 
     Raises
     ------
@@ -278,16 +187,29 @@ def _download_files(files, errors, progress, max_workers) -> xr.Dataset:
     files = files.join(pd.DataFrame(results))
     report = files.drop(columns="ds")
     failed = report[report["status"] == "failed"]
+    no_link = report[report["status"] == "no link"]
 
+    # Stations with no link at all, and stations missing only some years
+    empty = report.groupby("station_id")["status"].agg(lambda status: (status == "no link").all())
+    some_years = no_link[~no_link["station_id"].map(empty)]
+
+    problems = []
+    if empty.any():
+        problems.append(f"No NDBC link found for {empty.sum()} of {len(empty)} stations.")
+    if len(some_years):
+        missing = some_years["station_id"] + " in " + some_years["year"].astype(str)
+        problems.append(f"No NDBC link found for {', '.join(missing)}.")
     if len(failed):
-        summary = (
-            f"{len(failed)} of {len(files)} files could not be read:\n"
-            f"{failed[['station_id', 'error']].to_string(index=False, max_rows=10)}\n"
-            "See ds.ndbc.report()."
+        problems.append(
+            f"{len(failed)} of {len(files)} files could not be read, so their data are missing:\n"
+            f"{failed[['url', 'error']].to_string(index=False, header=False, max_rows=10)}"
         )
-        if len(failed) == len(files) or errors == "raise":
-            raise RetrievalError(summary, report)
-        warnings.warn(summary, UserWarning, stacklevel=3)
+    problems = "\n".join(problems)
+
+    if problems and (errors == "raise" or "success" not in set(report["status"])):
+        raise RetrievalError(problems, report)
+    if problems:
+        warnings.warn(f"{problems}\nSee ds.ndbc.report().", UserWarning, stacklevel=3)
 
     # Join each station's files along time. Where two files hold the same
     # time, the earlier file is kept.
@@ -299,8 +221,12 @@ def _download_files(files, errors, progress, max_workers) -> xr.Dataset:
         ds = ds.drop_duplicates(dim="time", keep="first").sortby("time")
         per_station.append(ds.expand_dims(station_id=[station]))
 
-    # Stack the stations
-    ds = xr.concat(per_station, dim="station_id", join="outer")
+    # Stack the stations. A station has no link at times when only others reported.
+    ds = xr.concat(
+        per_station, dim="station_id", join="outer", coords=["data_link"],
+        fill_value={"data_link": ""},
+    )
+    ds = ds.assign_coords(data_found=ds.data_link != "")
 
     # Add positions and names. A station NDBC's table does not list gets NaN and "".
     station_table = read_station_table()
@@ -311,7 +237,86 @@ def _download_files(files, errors, progress, max_workers) -> xr.Dataset:
     ds.attrs = {
         "source": "NOAA National Data Buoy Center",
         "retrieved_at": datetime.now(UTC).isoformat(),
-        "ndbc_report": report.to_json(orient="records"),
     }
+
+    return ds, report
+
+
+def observations(
+    stations, *, data_type, start_time=None, end_time=None, mode="historical",
+    errors="warn", progress=True, max_workers=6,
+) -> xr.Dataset:
+    """Get one type of NDBC observations between two times.
+
+    Parameters
+    ----------
+    stations : str, list of str, xarray.DataArray or xarray.Dataset
+        Station ID or IDs, or a dataset from ``stations()``.
+    data_type : str
+        Data type from ``list_data_types()``, such as ``"stdmet"`` for standard
+        meteorological data or ``"adcp"`` for ocean currents.
+    start_time : str
+        First time wanted, such as ``"2019-06-15"`` or ``"2019"``.
+    end_time : str
+        Last time wanted. ``"2020"`` includes all of 2020.
+    mode : {"historical", "realtime"}
+        ``"historical"`` reads NDBC's yearly files, and needs both times.
+        ``"realtime"`` reads about the last 45 days, which have had less quality
+        control. Without times it returns everything NDBC has.
+    errors : {"warn", "raise"}
+        ``"warn"`` returns the files that were read and warns about the
+        rest. ``"raise"`` raises unless every file was read.
+    progress : bool
+        Show a progress bar.
+    max_workers : int
+        Number of files to download at the same time.
+
+    Returns
+    -------
+    xarray.Dataset
+        Dataset by ``station_id`` and ``time`` (UTC) at the original sampling
+        times. Spectra add ``frequency`` and ADCP data add ``depth_bin``.
+        Stations share one time axis, so a station has NaN at times when only
+        other stations reported. The coordinate ``data_found`` is True where
+        NDBC has observations for that station and time, and ``data_link`` is
+        the file they came from. ``ds.ndbc.report()`` lists what happened to each
+        file. Historical files are downloaded once and kept on disk.
+        Missing values are kept as NaN. They are common, because sensors report at
+        different times: waves are usually measured less often than wind.
+        ``ds.WVHT.dropna("time")`` leaves them out.
+
+    Examples
+    --------
+    >>> ds = observations("44013", data_type="stdmet", start_time="2020-06", end_time="2020-08")
+    >>> ds.WTMP.resample(time="D").mean()
+    >>> observations("44013", data_type="stdmet", mode="realtime").WVHT.plot()
+    """
+    if mode == "historical" and (start_time is None or end_time is None):
+        raise ValueError("Historical observations need a start_time and an end_time")
+
+    files = pd.DataFrame({"station_id": as_station_ids(stations)})
+
+    # Historical files come one per year
+    if mode == "historical":
+        first_year = pd.Timestamp(str(start_time)).year
+        last_year = pd.Timestamp(str(end_time)).year
+        years = pd.DataFrame({"year": range(first_year, last_year + 1)})
+        files = files.merge(years, how="cross")
+
+    # Look up each file's address. A file NDBC does not list gets an empty url.
+    files = files.merge(_list_files(data_type, mode), how="left")
+    files["url"] = files["url"].fillna("")
+    files["data_type"] = data_type
+    files["mode"] = mode
+
+    ds, report = _download_files(
+        files, errors=errors, progress=progress, max_workers=max_workers
+    )
+
+    # Keep the times asked for
+    start, end = [None if t is None else str(t) for t in (start_time, end_time)]
+
+    ds = ds.sel(time=slice(start, end))
+    ds.ndbc.files = report
 
     return ds

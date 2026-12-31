@@ -30,37 +30,33 @@ import xndbc
 
 region = {"north": 43, "south": 42, "west": -71, "east": -70}
 stations = xndbc.stations(bounds=region)
-data = xndbc.historical(stations, start_time="2020", end_time="2020")
+data = xndbc.observations(stations, data_type="stdmet", start_time="2020", end_time="2020")
 
 daily = data.WTMP.resample(time="D").mean(keep_attrs=True)
 daily.plot.line(x="time", hue="station_id")
 ```
 
-`stations()` returns IDs, locations, and metadata. `historical()` and `realtime()`
-return observations. All three return xarray datasets you can inspect and select.
+`stations()` returns IDs, locations, and metadata. `observations()` returns
+observations. Both return xarray datasets you can inspect and select.
 Downloads preserve original UTC timestamps and missing measurements; you choose
 how to average. Units and descriptions live in variable attributes.
 
 ## Already know the station—or want realtime observations?
 
 ```python
-data = xndbc.historical("44013", start_time="2020", end_time="2020")
-recent = xndbc.realtime(stations)
+data = xndbc.observations("44013", data_type="stdmet", start_time="2020", end_time="2020")
+recent = xndbc.observations(stations, data_type="stdmet", mode="realtime")
 ```
 
-Both download functions accept a station dataset, an ID string, or a list of IDs.
-NOAA determines the realtime window.
+`data_type` says which observations you want: `stdmet` is standard meteorological
+data, and `xndbc.list_data_types()` lists the rest. Stations can be a station
+dataset, an ID string, or a list of IDs. NDBC keeps about 45 days of realtime
+observations. `start_time` and `end_time` are optional in that mode.
 
-## Continue exploring
+## Examples
 
-Start with [getting started](examples/getting_started.ipynb), then try
-[finding stations](examples/finding_stations.ipynb) or
-[wind speed and direction](examples/wind_speed_direction.ipynb).
-The [API reference](https://xndbc.readthedocs.io/en/latest/docs/api.html) explains
-download reports and data types. The
-[notebook collection](https://xndbc.readthedocs.io/en/latest/docs/examples.html)
-also covers historical comparisons, realtime observations, ADCP currents,
-and wave spectra. Each notebook runs independently.
+- [Getting started](examples/getting_started.ipynb): every station in a region, in one call
+- [Winds](examples/winds.ipynb), [waves](examples/waves.ipynb) and [currents](examples/currents.ipynb)
 
 ## Contribute
 
